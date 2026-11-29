@@ -38,9 +38,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-11-27
-lastReviewedCommit: e3ab66d17540139a15898c51c9a6903d2d9c5608
-lastReviewedNote: 'MCP #113. Reviewed the new type-aware linter pair, required native bindings and existing Node, pnpm, package and four-platform checks.'
+lastReviewedAt: 2026-11-29
+lastReviewedCommit: 6d136930ecb17b38554b21227103018c5dbbc71a
+lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; validation baseline and gates remain unchanged.'
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml

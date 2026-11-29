@@ -2,6 +2,15 @@
   "name": "@tiangong-lca/mcp-server",
   "version": "0.3.0",
   "description": "TianGong LCA MCP Server",
+  "homepage": "https://docs.tiangong.earth/en/",
+  "keywords": [
+    "life-cycle-assessment",
+    "lca",
+    "mcp",
+    "model-context-protocol",
+    "tidas",
+    "lci"
+  ],
   "license": "MIT",
   "author": "Nan LI",
   "repository": {

@@ -21,9 +21,9 @@ checkPaths:
   - src/index_server_local.ts
   - src/http_app.ts
   - src/http_app_local.ts
-lastReviewedAt: 2026-11-20
-lastReviewedCommit: 4fb4cf249514d4f70acb0a088bf58e415677619a
-lastReviewedNote: 'MCP #104: reviewed explicit actor-authenticated V2-V5 Study consumer, exact Edge artifacts, bounded downloads, source refusal and sticky same-key mutation recovery. Canonical source/packed/clean gates, independent review and installed runtime qualification are recorded separately; no publication or P5 enablement.'
+lastReviewedAt: 2026-11-29
+lastReviewedCommit: 6d136930ecb17b38554b21227103018c5dbbc71a
+lastReviewedNote: 'MCP #128: added package homepage/keywords metadata and canonical Docs, Portal, and Prism discovery links; transports, OAuth, tools, and package version remain unchanged.'
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -34,6 +34,8 @@ related:
 # TianGong-LCA-MCP
 
 [中文](https://github.com/tiangong-lca/mcp/blob/main/README_CN.md) | [English](https://github.com/tiangong-lca/mcp/blob/main/README.md)
+
+[TianGong LCA Docs](https://docs.tiangong.earth/en/) | [TianGong LCA Database](https://www.tiangong.earth/en/lca-database) | [TianGong LCA Knowledge Base](https://prism.tiangong.earth/en/)
 
 TianGong LCA Model Context Protocol (MCP) Server supports STDIO and Streamable Http protocols.
 

@@ -21,9 +21,9 @@ checkPaths:
   - src/index_server_local.ts
   - src/http_app.ts
   - src/http_app_local.ts
-lastReviewedAt: 2026-11-20
-lastReviewedCommit: 4fb4cf249514d4f70acb0a088bf58e415677619a
-lastReviewedNote: 'MCP #104: reviewed explicit actor-authenticated V2-V5 Study consumer, exact Edge artifacts, bounded downloads, source refusal and sticky same-key mutation recovery. Canonical source/packed/clean gates, independent review and installed runtime qualification are recorded separately; no publication or P5 enablement.'
+lastReviewedAt: 2026-11-29
+lastReviewedCommit: 6d136930ecb17b38554b21227103018c5dbbc71a
+lastReviewedNote: 'MCP #128：补充 package homepage/keywords 元数据及天工 LCA 文档、数据库与知识库入口链接；传输协议、OAuth、工具与版本号保持不变。'
 related:
   - AGENTS.md
   - .docpact/config.yaml
@@ -34,6 +34,8 @@ related:
 # TianGong-LCA-MCP
 
 [中文](https://github.com/tiangong-lca/mcp/blob/main/README_CN.md) | [English](https://github.com/tiangong-lca/mcp/blob/main/README.md)
+
+[天工 LCA 文档](https://docs.tiangong.earth/) | [天工 LCA 数据库](https://www.tiangong.earth/zh-CN/lca-database) | [天工 LCA 知识库](https://prism.tiangong.earth/)
 
 TianGong LCA Model Context Protocol (MCP) Server 支持 STDIO 和 Streamable Http 两种协议。
 

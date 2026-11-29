@@ -22,9 +22,9 @@ checkPaths:
   - src/**
   - test/**
   - scripts/**
-lastReviewedAt: 2026-11-20
-lastReviewedCommit: 4fb4cf249514d4f70acb0a088bf58e415677619a
-lastReviewedNote: 'MCP #113. Reviewed the new type-aware linter pair, required native bindings and existing Node, pnpm, package and four-platform checks.'
+lastReviewedAt: 2026-11-29
+lastReviewedCommit: 6d136930ecb17b38554b21227103018c5dbbc71a
+lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; maintainer setup and runtime procedures remain unchanged.'
 related:
   - AGENTS.md
   - .docpact/config.yaml
