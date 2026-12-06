@@ -59,7 +59,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.1",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@supabase/supabase-js": "2.118.0",
     "@tiangong-lca/tidas-sdk": "0.2.0",
     "express": "5.2.1",
@@ -67,7 +67,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/inspector": "2.11.0",
+    "@modelcontextprotocol/inspector": "2.17.0",
     "@types/express": "5.0.6",
     "@types/node": "24.19.2",
     "oxlint": "1.93.0",
