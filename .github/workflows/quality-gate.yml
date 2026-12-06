@@ -37,6 +37,7 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
@@ -51,6 +52,7 @@ jobs:
           fi
           docs_only="true"
           needs_full="false"
+          dependabot_lock_only="true"
           file_count=0
           while IFS= read -r file; do
             [ -n "$file" ] || continue
@@ -60,6 +62,10 @@ jobs:
               *) docs_only="false" ;;
             esac
             case "$file" in
+              package.json|pnpm-lock.yaml) ;;
+              *) dependabot_lock_only="false" ;;
+            esac
+            case "$file" in
               package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.nvmrc|.gitattributes|Dockerfile|scripts/ci/*|.github/workflows/*|test/toolchain-contract.test.mjs)
                 needs_full="true"
                 ;;
@@ -67,6 +73,8 @@ jobs:
           done < <(git diff --name-only "$BASE_SHA" HEAD)
           if [ "$file_count" -gt 0 ] && [ "$docs_only" = "true" ]; then
             echo "mode=docs-only" >> "$GITHUB_OUTPUT"
+          elif [ "$file_count" -gt 0 ] && [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$dependabot_lock_only" = "true" ]; then
+            echo "mode=pr-fast" >> "$GITHUB_OUTPUT"
           elif [ "$file_count" -gt 0 ] && [ "$needs_full" = "false" ]; then
             echo "mode=pr-fast" >> "$GITHUB_OUTPUT"
           else
@@ -129,3 +137,32 @@ jobs:
 
       - name: Run canonical pre-push gate
         run: pnpm run prepush:gate
+
+  quality-gate-summary:
+    name: quality-gate summary
+    if: always()
+    needs: [plan, quality-gate-linux, quality-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce selected quality-gate lane
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          FAST_RESULT: ${{ needs.quality-gate-linux.result }}
+          FULL_RESULT: ${{ needs.quality-gate.result }}
+        run: |
+          set -euo pipefail
+          test "$PLAN_RESULT" = "success"
+          if [ "$MODE" = "docs-only" ]; then
+            test "$FAST_RESULT" = "skipped"
+            test "$FULL_RESULT" = "skipped"
+          elif [ "$MODE" = "pr-fast" ]; then
+            test "$FAST_RESULT" = "success"
+            test "$FULL_RESULT" = "skipped"
+          elif [ "$MODE" = "full" ]; then
+            test "$FULL_RESULT" = "success"
+            test "$FAST_RESULT" = "skipped"
+          else
+            echo "Unknown quality-gate mode: $MODE" >&2
+            exit 1
+          fi
