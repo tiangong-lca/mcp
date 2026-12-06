@@ -34,7 +34,7 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 155a1270fd86066d29f8c4904d5373e3a1a6f3cf
+lastReviewedCommit: 583e2b57efdef4a64a1586cd3775df9ac7d7d45e
 lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; runtime architecture and boundaries remain unchanged.'
 related:
   - ../../AGENTS.md
