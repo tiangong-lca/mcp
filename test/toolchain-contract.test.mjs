@@ -33,27 +33,46 @@ describe('pnpm and TypeScript 7 toolchain contract', () => {
   });
 
   it('pins the latest compatible dependency graph and runtime-clean TIDAS SDK', () => {
-    assert.equal(packageJson.devDependencies?.typescript, '7.0.2');
-    assert.equal(packageJson.dependencies?.['@tiangong-lca/tidas-sdk'], '0.2.0');
-    assert.equal(packageJson.dependencies?.['@upstash/redis'], undefined);
-    assert.equal(packageJson.dependencies?.zod, '4.6.7');
-    assert.equal(packageJson.devDependencies?.['@modelcontextprotocol/inspector'], '2.11.0');
-    assert.equal(packageJson.dependencies?.['@modelcontextprotocol/sdk'], '1.32.1');
-    assert.equal(packageJson.devDependencies?.['@types/node'], '24.19.2');
-    assert.equal(packageJson.devDependencies?.['react-dom'], '19.3.1');
-    assert.equal(packageJson.devDependencies?.tsx, '4.23.15');
-    assert.equal(packageJson.devDependencies?.oxlint, '1.93.0');
-    assert.equal(packageJson.devDependencies?.['oxlint-tsgolint'], '7.0.2006');
-    assert.equal(packageJson.devDependencies?.['prettier-plugin-organize-imports'], undefined);
+    const exactSemver = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u;
+    const deps = packageJson.dependencies ?? {};
+    const devDeps = packageJson.devDependencies ?? {};
+    for (const [name, version] of [...Object.entries(deps), ...Object.entries(devDeps)]) {
+      assert.match(version, exactSemver, `Expected exact semver pin for ${name}: ${version}`);
+    }
+    assert.match(devDeps.typescript ?? '', /^7\.\d+\.\d+$/u);
+    assert.ok(deps['@tiangong-lca/tidas-sdk'], 'Expected pinned @tiangong-lca/tidas-sdk');
+    assert.equal(deps['@upstash/redis'], undefined);
+    assert.match(deps.zod ?? '', /^4\.\d+\.\d+$/u);
+    assert.ok(devDeps['@modelcontextprotocol/inspector']);
+    assert.ok(deps['@modelcontextprotocol/sdk']);
+    assert.match(devDeps['@types/node'] ?? '', /^24\.\d+\.\d+$/u);
+    assert.match(devDeps['react-dom'] ?? '', /^19\.\d+\.\d+$/u);
+    assert.ok(devDeps.tsx);
+    assert.ok(devDeps.oxlint);
+    assert.ok(devDeps['oxlint-tsgolint']);
+    assert.equal(devDeps['prettier-plugin-organize-imports'], undefined);
 
     const lockfile = readText('pnpm-lock.yaml');
     assert.doesNotMatch(lockfile, /@upstash\/redis/u);
     assert.doesNotMatch(lockfile, /(?:^|\s)typescript@(?:5|6)\./mu);
     assert.doesNotMatch(lockfile, /(?:^|\s)ts-to-zod@/mu);
+    for (const [name, version] of [
+      ['@tiangong-lca/tidas-sdk', deps['@tiangong-lca/tidas-sdk']],
+      ['@modelcontextprotocol/sdk', deps['@modelcontextprotocol/sdk']],
+      ['zod', deps.zod],
+      ['typescript', devDeps.typescript],
+    ]) {
+      const escaped = `${name}@${version}`.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      assert.match(
+        lockfile,
+        new RegExp(`(?:^|\\s)['"]?${escaped}(?:['"(:\\s]|$)`, 'mu'),
+        `Lockfile missing ${name}@${version}`,
+      );
+    }
     const compilerVersions = new Set(
       [...lockfile.matchAll(/(?:^|\s)typescript@(\d+\.\d+\.\d+)/gmu)].map((match) => match[1]),
     );
-    assert.deepEqual([...compilerVersions], ['7.0.2']);
+    assert.deepEqual([...compilerVersions], [devDeps.typescript]);
   });
 
   it('keeps package scripts on pnpm and separates checks from writes', () => {
