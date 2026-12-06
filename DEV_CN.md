@@ -21,8 +21,8 @@ checkPaths:
   - src/**
   - test/**
   - scripts/**
-lastReviewedAt: 2026-11-29
-lastReviewedCommit: 6d136930ecb17b38554b21227103018c5dbbc71a
+lastReviewedAt: 2026-12-06
+lastReviewedCommit: 6a971066a270900175437106a464e6a8e04d5682
 lastReviewedNote: 'MCP #128：复核 package.json 元数据与 README 公开站点链接更新；维护开发流程与运行契约保持不变。'
 related:
   - AGENTS.md

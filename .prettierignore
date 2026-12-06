@@ -14,3 +14,6 @@ LICENSE
 dist
 # Exact Edge-owned portable assets; integrity-checked, never reformatted.
 src/_shared/study_contract/v*/
+
+# pnpm owns lockfile formatting; ignore it so Dependabot lock updates do not fail Prettier.
+pnpm-lock.yaml
