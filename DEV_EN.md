@@ -22,8 +22,8 @@ checkPaths:
   - src/**
   - test/**
   - scripts/**
-lastReviewedAt: 2026-12-06
-lastReviewedCommit: cedbe4b5855c8ebb440b5765dc327a42172e616a
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: 155a1270fd86066d29f8c4904d5373e3a1a6f3cf
 lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; maintainer setup and runtime procedures remain unchanged.'
 related:
   - AGENTS.md

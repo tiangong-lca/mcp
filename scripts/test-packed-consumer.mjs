@@ -172,8 +172,11 @@ try {
   const packageJson = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   assert.equal(packageJson.name, '@tiangong-lca/mcp-server');
   assert.equal(packageJson.version, '0.3.0');
+  const rootPackageJson = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+  const expectedMcpSdkVersion = rootPackageJson.dependencies['@modelcontextprotocol/sdk'];
+  assert.match(expectedMcpSdkVersion, /^1\.\d+\.\d+$/u);
   assert.equal(packageJson.dependencies['@tiangong-lca/tidas-sdk'], '0.2.0');
-  assert.equal(packageJson.dependencies['@modelcontextprotocol/sdk'], '1.32.1');
+  assert.equal(packageJson.dependencies['@modelcontextprotocol/sdk'], expectedMcpSdkVersion);
   const productionTree = JSON.parse(
     runPnpm(['list', '--prod', '--depth', 'Infinity', '--json'], {
       cwd: temporaryRoot,
@@ -194,7 +197,7 @@ try {
       for (const [name, dependency] of Object.entries(node[kind] ?? {})) {
         assert.equal(forbiddenMcpPackages.has(name), false, name);
         if (name === '@modelcontextprotocol/sdk') {
-          assert.equal(dependency.version, '1.32.1');
+          assert.equal(dependency.version, expectedMcpSdkVersion);
           installedSdkCount += 1;
         }
         verifyProductionMcpGraph(dependency);
