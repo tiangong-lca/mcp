@@ -44,8 +44,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 583e2b57efdef4a64a1586cd3775df9ac7d7d45e
-lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; transports, OAuth, tools, versions, and validation contracts remain unchanged.'
+lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
+lastReviewedNote: 'MCP #138: hardened ES256 JWT pre-check and JWKS-only auth fetch, loopback-only local HTTP and OpenLCA URL bounds, MCP CORS headers, OpenLCA stdout/entity/disposal/guidance fixes, and non-Study remote tool bounds/timeouts/cancellation.'
 related:
   - .docpact/config.yaml
   - docs/agents/repo-validation.md
@@ -135,7 +135,8 @@ Route those tasks to:
 - Manual `v*` tag pushes and `workflow_dispatch` runs for an existing release tag whose target commit is already on `main` remain supported for recovery/backfill releases
 - HTTP entry modules are side-effect free when imported. `src/http_app.ts` and `src/http_app_local.ts` own app construction; the executable entry files only listen when they are the process entrypoint.
 - Authenticated and local request-scoped MCP server factory failures share the generic JSON-RPC 500 boundary; internal exception messages and stacks must never fall through to Express HTML responses or logs. Failure logs contain only stable redacted code/category fields.
-- Remote HTTP accepts only direct Supabase OAuth access JWTs from the configured ES256 issuer and exact public-client allow-list. It verifies signature, issuer, `aud=authenticated`, expiry, issued-at, subject, role, session, and `client_id`, then returns OAuth-standard `401 invalid_token` with the canonical `resource_metadata` challenge. Provider details, tokens, secrets, and stacks never enter responses or logs; Cognito and password-encoded user API keys remain absent.
+- Remote HTTP accepts only direct Supabase OAuth access JWTs from the configured ES256 issuer and exact public-client allow-list. It pre-checks 3-part JWS structure, `alg=ES256`, non-empty `kid`, and unverified claim bounds before calling `getClaims()`, restricts Supabase auth fetch to bounded `GET /.well-known/jwks.json` (no `/auth/v1/user` fallback), verifies signature, issuer, `aud=authenticated`, expiry, issued-at, subject, role, session, and `client_id`, then returns OAuth-standard `401 invalid_token` with the canonical `resource_metadata` challenge. Provider details, tokens, secrets, and stacks never enter responses or logs; Cognito and password-encoded user API keys remain absent.
+- Local HTTP binds `127.0.0.1` by default and restricts CORS to loopback origins (`localhost`, `127.0.0.1`, `[::1]`); shared CORS allows MCP protocol headers (`Accept`, `Mcp-Protocol-Version`, `Mcp-Session-Id`, `Last-Event-Id`) and exposes `WWW-Authenticate` and `Mcp-Session-Id`. OpenLCA IPC tools accept only loopback `http(s)` `serverUrl` targets without credentials, query, or hash, emit no `console.log` to stdout, and always dispose calculation results. Non-Study remote tools enforce request timeouts, MCP cancellation forwarding, streaming response byte bounds, `redirect: 'error'`, default/max `Database_CRUD_Tool` select limits (20/100), and reject GLAD `extraFilters` `pageSize` overrides.
 - The remote service owns no authorization code, access/refresh grant, login session, refresh lock, or revocation store. Clients retain rotating refresh tokens locally; Supabase Auth owns authorization and revocation state.
 
 ## Hard Boundaries

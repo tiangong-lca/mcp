@@ -34,8 +34,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 583e2b57efdef4a64a1586cd3775df9ac7d7d45e
-lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; runtime architecture and boundaries remain unchanged.'
+lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
+lastReviewedNote: 'MCP #138: documented ES256 JWT pre-check and JWKS-only fetch, local HTTP loopback host/CORS and MCP CORS headers, OpenLCA IPC loopback/entity/disposal/guidance fixes, and non-Study remote tool bounds.'
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -54,11 +54,11 @@ related:
 | HTTP | `src/index_server.ts` | OAuth-protected Streamable HTTP on `POST /mcp`, `/health`, root discovery, and protected-resource metadata | search wrappers, GLAD dataset tools, and `Database_CRUD_Tool` |
 | HTTP local | `src/index_server_local.ts` | local Streamable HTTP on `POST /mcp` plus `/health` | OpenLCA tools, TIDAS validation, prompts, resources |
 
-The executable HTTP entries delegate app construction to `src/http_app.ts` and `src/http_app_local.ts`. Importing an entry does not bind a port; each stateless request receives a request-scoped MCP server and transport, and response closure triggers bounded cleanup. Server construction itself is inside the common JSON-RPC error boundary, so both authenticated and local factory throws return a generic JSON 500 without leaking the exception or Express stack HTML. Authenticator, factory, and transport logs expose only stable redacted code/category fields, never the caught message or stack. This split is the offline test seam for health, method guards, auth errors, JSON-RPC errors, discovery, cancellation, and factory cleanup.
+The executable HTTP entries delegate app construction to `src/http_app.ts` and `src/http_app_local.ts`. Importing an entry does not bind a port; `src/index_server_local.ts` defaults to `HOST=127.0.0.1` and `src/http_app_local.ts` restricts CORS to loopback origins. Shared CORS in `src/_shared/http_transport.ts` allows `Content-Type, Authorization, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-Id` and exposes `WWW-Authenticate, Mcp-Session-Id`. Each stateless request receives a request-scoped MCP server and transport, and response closure triggers bounded cleanup. Server construction itself is inside the common JSON-RPC error boundary, so both authenticated and local factory throws return a generic JSON 500 without leaking the exception or Express stack HTML. Authenticator, factory, and transport logs expose only stable redacted code/category fields, never the caught message or stack. This split is the offline test seam for health, method guards, auth errors, JSON-RPC errors, discovery, cancellation, and factory cleanup.
 
 ## Auth Decision Tree
 
-The authenticated HTTP path is a stateless Supabase OAuth resource server. `src/_shared/oauth_runtime.ts` configures the production issuer, public client allow-list, protected-resource metadata, and cached `getClaims()` verifier. `src/_shared/supabase_jwt_verifier.ts` validates ES256 signature evidence plus issuer, `aud=authenticated`, expiry, issued-at, subject, role, session, and exact `client_id`, then attaches the SDK `AuthInfo` to the request. Tool wrappers receive the already verified inbound Supabase access token; Edge and PostgREST independently verify it and apply actor/client authorization.
+The authenticated HTTP path is a stateless Supabase OAuth resource server. `src/_shared/oauth_runtime.ts` configures the production issuer, public client allow-list, protected-resource metadata, and a JWKS-only `getClaims()` verifier whose custom `global.fetch` enforces `GET /.well-known/jwks.json`, `redirect: 'error'`, a 5-second timeout, a 256 KiB response bound, and a 30-second refetch cooldown while blocking `/auth/v1/user` fallback. `src/_shared/supabase_jwt_verifier.ts` pre-validates 3-part JWS format, `alg=ES256`, non-empty `kid`, and unverified claim bounds before invoking `getClaims()`, then verifies ES256 signature evidence plus issuer, `aud=authenticated`, expiry, issued-at, subject, role, session, and exact `client_id`, and attaches the SDK `AuthInfo` to the request. Tool wrappers receive the already verified inbound Supabase access token; Edge and PostgREST independently verify it and apply actor/client authorization.
 
 The remote server stores no authorization state or tokens. Supabase Auth owns codes, access/refresh issuance, refresh rotation, grants, and revocation; Claude Code, Codex, Inspector, and other public clients store their own refresh tokens. Cognito and password-encoded user API keys remain absent without fallback I/O.
 
@@ -106,12 +106,13 @@ This path calls SDK `validateEnhanced()` once before graph construction or Supab
 
 This cluster lives in:
 
+- `src/_shared/openlca.ts`
 - `src/tools/openlca_ipc_lcia.ts`
 - `src/tools/openlca_ipc_lcia_methods_list.ts`
 - `src/tools/openlca_ipc_system_processes_list.ts`
 - `src/tools/tidas_data_validation.ts`
 
-The active local OpenLCA integration uses `olca-ipc`. The `openlca_grpc.ts` file is scaffold only.
+The active local OpenLCA integration uses `olca-ipc` (the `openlca_grpc.ts` file is scaffold only). All OpenLCA IPC tools validate `serverUrl` to loopback `http(s)` origins without credentials, query, or hash and write nothing to stdout. `OpenLCA_List_System_Processes_Tool` lists `ProductSystem` descriptors, `OpenLCA_Impact_Assessment_Tool` resolves `ProductSystem` (falling back to `Process`) and disposes results in `finally`, and the shared guidance constant across tool/resource/prompt directs step 1 to `OpenLCA_List_LCIA_Methods_Tool`. Non-Study remote tools share `src/_shared/remote_fetch.ts` for timeout + `extra.signal` cancellation, streaming byte caps, `redirect: 'error'`, default/max select limits (20/100), and GLAD `extraFilters` `pageSize` protection.
 
 ## External Dependency Boundaries
 

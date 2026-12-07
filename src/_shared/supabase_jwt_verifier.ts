@@ -3,6 +3,13 @@ import type { OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/p
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { z } from 'zod';
 
+const SupabaseJwtHeaderSchema = z
+  .object({
+    alg: z.literal('ES256'),
+    kid: z.string().trim().min(1),
+  })
+  .passthrough();
+
 const SupabaseAccessClaimsSchema = z
   .object({
     aud: z.union([z.string(), z.array(z.string())]),
@@ -18,7 +25,7 @@ const SupabaseAccessClaimsSchema = z
   .passthrough();
 
 type ClaimsVerificationResult = {
-  data: { claims?: unknown } | null;
+  data: { claims?: unknown; header?: unknown } | null;
   error: unknown;
 };
 
@@ -36,6 +43,36 @@ export type SupabaseJwtVerifierOptions = {
 
 function invalidToken(): InvalidTokenError {
   return new InvalidTokenError('Access token is invalid');
+}
+
+const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/u;
+
+function decodeBase64UrlJson(segment: string): unknown {
+  if (!BASE64URL_SEGMENT.test(segment) || segment.length % 4 === 1) {
+    return null;
+  }
+  try {
+    return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function decodeUnverifiedJwt(token: string): { header: unknown; payload: unknown } | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return null;
+  }
+  const [rawHeader, rawPayload, rawSignature] = parts;
+  if (!rawSignature || !BASE64URL_SEGMENT.test(rawSignature) || rawSignature.length % 4 === 1) {
+    return null;
+  }
+  const header = decodeBase64UrlJson(rawHeader);
+  const payload = decodeBase64UrlJson(rawPayload);
+  if (!header || !payload) {
+    return null;
+  }
+  return { header, payload };
 }
 
 function scopesFromClaim(scope: string | undefined): string[] {
@@ -67,17 +104,8 @@ export class SupabaseJwtTokenVerifier implements OAuthTokenVerifier {
     this.#resource = new URL(options.resource.href);
   }
 
-  async verifyAccessToken(token: string): Promise<AuthInfo> {
-    if (!token) {
-      throw invalidToken();
-    }
-
-    const { data, error } = await this.#getClaims(token);
-    if (error) {
-      throw invalidToken();
-    }
-
-    const parsed = SupabaseAccessClaimsSchema.safeParse(data?.claims);
+  #validateClaims(rawClaims: unknown): z.infer<typeof SupabaseAccessClaimsSchema> {
+    const parsed = SupabaseAccessClaimsSchema.safeParse(rawClaims);
     if (!parsed.success) {
       throw invalidToken();
     }
@@ -94,6 +122,30 @@ export class SupabaseJwtTokenVerifier implements OAuthTokenVerifier {
     ) {
       throw invalidToken();
     }
+
+    return claims;
+  }
+
+  async verifyAccessToken(token: string): Promise<AuthInfo> {
+    if (!token) {
+      throw invalidToken();
+    }
+
+    const unverified = decodeUnverifiedJwt(token);
+    if (!unverified || !SupabaseJwtHeaderSchema.safeParse(unverified.header).success) {
+      throw invalidToken();
+    }
+    this.#validateClaims(unverified.payload);
+
+    const { data, error } = await this.#getClaims(token);
+    if (error) {
+      throw invalidToken();
+    }
+    if (data?.header !== undefined && !SupabaseJwtHeaderSchema.safeParse(data.header).success) {
+      throw invalidToken();
+    }
+
+    const claims = this.#validateClaims(data?.claims);
 
     return {
       token,

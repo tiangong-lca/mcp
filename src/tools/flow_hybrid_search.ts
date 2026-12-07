@@ -2,15 +2,22 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import cleanObject from '../_shared/clean_object.js';
 import { requireSupabaseBaseUrl, x_region } from '../_shared/config.js';
+import { createRequestSignal, readBoundedText } from '../_shared/remote_fetch.js';
+
+const SEARCH_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 
 const input_schema = {
   query: z.string().min(1).describe('Queries from user'),
 };
 
-async function searchFlows({ query }: { query: string }, bearerKey?: string): Promise<string> {
+async function searchFlows(
+  { query }: { query: string },
+  bearerKey?: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const url = `${requireSupabaseBaseUrl()}/functions/v1/flow_hybrid_search`;
+  const requestSignal = createRequestSignal(signal);
 
-  // console.error('Headers:', headers);
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -24,11 +31,20 @@ async function searchFlows({ query }: { query: string }, bearerKey?: string): Pr
           query,
         }),
       ),
+      redirect: 'error',
+      signal: requestSignal,
     });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`HTTP error: ${response.status} ${response.statusText}`);
     }
-    const data = await response.json();
+    const text = await readBoundedText(
+      response,
+      SEARCH_RESPONSE_MAX_BYTES,
+      requestSignal,
+      'Search response exceeded the byte limit.',
+    );
+    const data: unknown = JSON.parse(text);
     return JSON.stringify(data);
   } catch (error) {
     console.error('Error making the request:', error);
@@ -37,20 +53,26 @@ async function searchFlows({ query }: { query: string }, bearerKey?: string): Pr
 }
 
 export function regFlowSearchTool(server: McpServer, bearerKey?: string): void {
-  server.tool('Search_Flows_Tool', 'Search LCA flows data.', input_schema, async ({ query }) => {
-    const result = await searchFlows(
-      {
-        query,
-      },
-      bearerKey,
-    );
-    return {
-      content: [
+  server.tool(
+    'Search_Flows_Tool',
+    'Search LCA flows data.',
+    input_schema,
+    async ({ query }, extra) => {
+      const result = await searchFlows(
         {
-          type: 'text',
-          text: result,
+          query,
         },
-      ],
-    };
-  });
+        bearerKey,
+        extra.signal,
+      );
+      return {
+        content: [
+          {
+            type: 'text',
+            text: result,
+          },
+        ],
+      };
+    },
+  );
 }

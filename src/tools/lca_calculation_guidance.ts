@@ -1,11 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { LCA_CALCULATION_GUIDANCE } from '../_shared/openlca.js';
 
 async function getLcaCalculationGuidance() {
-  const prompt = `The workflow to perform LCA calculations using the MCP tool is as follows:
-            1. Use the OpenLCA_Impact_Assessment_Tool to list all LCIA (Life Cycle Impact Assessment) method UUIDs and their corresponding names.
-            2. Use the OpenLCA_List_System_Processes_Tool to list all system process UUIDs and their corresponding names.
-            3. Use the OpenLCA_Impact_Assessment_Tool to perform LCA calculations.`;
-  return prompt;
+  return LCA_CALCULATION_GUIDANCE;
 }
 
 export function regLcaCalculationGuidanceTool(server: McpServer) {

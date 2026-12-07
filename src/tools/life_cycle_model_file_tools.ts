@@ -6,7 +6,10 @@ import {
   type NormalizedValidationIssue,
 } from '@tiangong-lca/tidas-sdk/core';
 import { requireSupabaseBaseUrl, requireSupabasePublishableKey } from '../_shared/config.js';
+import { createBoundedFetch } from '../_shared/remote_fetch.js';
 import { TidasValidationError } from '../_shared/tidas_validation.js';
+
+const PROCESS_LOOKUP_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -365,7 +368,10 @@ function modelEdgesFromConnections(processInstances: Array<JsonRecord>): ModelEd
   return edges;
 }
 
-async function createSupabaseClient(bearerKey?: string): Promise<{ supabase: SupabaseClient }> {
+async function createSupabaseClient(
+  bearerKey?: string,
+  signal?: AbortSignal,
+): Promise<{ supabase: SupabaseClient }> {
   const accessToken = bearerKey?.trim() || undefined;
 
   const supabase = createClient(requireSupabaseBaseUrl(), requireSupabasePublishableKey(), {
@@ -374,15 +380,21 @@ async function createSupabaseClient(bearerKey?: string): Promise<{ supabase: Sup
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
-    ...(accessToken
-      ? {
-          global: {
+    global: {
+      ...(accessToken
+        ? {
             headers: {
               Authorization: `Bearer ${accessToken}`,
             },
-          },
-        }
-      : {}),
+          }
+        : {}),
+      fetch: createBoundedFetch({
+        signal,
+        maxBytes: PROCESS_LOOKUP_RESPONSE_MAX_BYTES,
+        redirect: 'error',
+        tooLargeMessage: 'Referenced process lookup response exceeded the byte limit.',
+      }),
+    },
   });
 
   return { supabase };
@@ -1120,6 +1132,7 @@ type PrepareLifecycleModelFileInput = {
 export async function prepareLifecycleModelFile(
   input: PrepareLifecycleModelFileInput,
   bearerKey?: string,
+  signal?: AbortSignal,
 ): Promise<PreparedLifecycleModelFile> {
   const preferProvidedJsonTg = input.preferProvidedJsonTg ?? false;
   const normalized = normalizeLifecycleModelPayload(input.payload);
@@ -1129,7 +1142,7 @@ export async function prepareLifecycleModelFile(
   const processInstances = graphProcessInstancesFromModel(jsonOrdered);
   const modelId = input.id ?? getModelUuid(jsonOrdered);
   const modelVersion = input.version ?? getModelVersion(jsonOrdered);
-  const { supabase } = await createSupabaseClient(bearerKey);
+  const { supabase } = await createSupabaseClient(bearerKey, signal);
   const processLookups = await fetchProcessLookups(supabase, processInstances);
   const generatedJsonTg = generateJsonTg(jsonOrdered, processInstances, processLookups);
   const merged = mergeJsonTg(generatedJsonTg, normalized.providedJsonTg, preferProvidedJsonTg);

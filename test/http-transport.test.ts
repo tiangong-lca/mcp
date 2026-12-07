@@ -4,10 +4,12 @@ import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.
 import type { OAuthTokenVerifier } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
 import { format } from 'node:util';
 import { createHttpApp } from '../src/http_app.js';
 import { createLocalHttpApp } from '../src/http_app_local.js';
+import { startLocalHttpServer } from '../src/index_server_local.js';
 import { withHttpServer } from './helpers/http-server.js';
 
 const parseJson = async (response: Response): Promise<Record<string, unknown>> =>
@@ -49,6 +51,143 @@ describe('Streamable HTTP transport', () => {
           id: null,
         });
       }
+    });
+  });
+
+  it('binds the local HTTP server to 127.0.0.1 by default and restricts CORS to loopback origins', async () => {
+    const previousHost = process.env.HOST;
+    const previousPort = process.env.PORT;
+    const originalConsoleLog = console.log;
+    console.log = () => {};
+    delete process.env.HOST;
+    process.env.PORT = '0';
+
+    const server = startLocalHttpServer();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('listening', resolve);
+        server.once('error', reject);
+      });
+      const address = server.address() as AddressInfo | null;
+      assert.ok(address && typeof address === 'object');
+      assert.equal(address.address, '127.0.0.1');
+    } finally {
+      console.log = originalConsoleLog;
+      if (previousHost === undefined) {
+        delete process.env.HOST;
+      } else {
+        process.env.HOST = previousHost;
+      }
+      if (previousPort === undefined) {
+        delete process.env.PORT;
+      } else {
+        process.env.PORT = previousPort;
+      }
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+
+    await withHttpServer(createLocalHttpApp(), async (baseUrl) => {
+      const noOrigin = await fetch(`${baseUrl}/health`);
+      assert.equal(noOrigin.status, 200);
+      assert.equal(noOrigin.headers.get('access-control-allow-origin'), null);
+
+      for (const loopbackOrigin of [
+        'http://localhost:6274',
+        'http://127.0.0.1:6274',
+        'http://[::1]:6274',
+      ]) {
+        const preflight = await fetch(`${baseUrl}/mcp`, {
+          method: 'OPTIONS',
+          headers: { origin: loopbackOrigin },
+        });
+        assert.equal(preflight.status, 200, loopbackOrigin);
+        assert.equal(preflight.headers.get('access-control-allow-origin'), loopbackOrigin);
+        assert.match(preflight.headers.get('vary') ?? '', /Origin/iu);
+      }
+
+      for (const blockedOrigin of [
+        'https://evil.example',
+        'http://localhost.evil.example',
+        'http://192.168.1.50:8080',
+        'null',
+      ]) {
+        const preflight = await fetch(`${baseUrl}/mcp`, {
+          method: 'OPTIONS',
+          headers: { origin: blockedOrigin },
+        });
+        assert.equal(preflight.status, 403, blockedOrigin);
+        assert.equal((await parseJson(preflight)).error, 'origin_not_allowed');
+
+        const post = await fetch(`${baseUrl}/mcp`, {
+          method: 'POST',
+          headers: {
+            origin: blockedOrigin,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        });
+        assert.equal(post.status, 403, blockedOrigin);
+      }
+    });
+  });
+
+  it('allows MCP protocol CORS request headers and exposes WWW-Authenticate and Mcp-Session-Id', async () => {
+    const allowedOrigin = 'https://client.example.com';
+    const app = createHttpApp({
+      allowedOrigins: [allowedOrigin],
+      resourceMetadataUrl,
+      tokenVerifier: validTokenVerifier(),
+    });
+
+    await withHttpServer(app, async (baseUrl) => {
+      const preflight = await fetch(`${baseUrl}/mcp`, {
+        method: 'OPTIONS',
+        headers: {
+          origin: allowedOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers':
+            'content-type, authorization, accept, mcp-protocol-version, mcp-session-id, last-event-id',
+        },
+      });
+      assert.equal(preflight.status, 200);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+      const allowHeaders = (preflight.headers.get('access-control-allow-headers') ?? '')
+        .split(',')
+        .map((header) => header.trim().toLowerCase());
+      for (const required of [
+        'content-type',
+        'authorization',
+        'accept',
+        'mcp-protocol-version',
+        'mcp-session-id',
+        'last-event-id',
+      ]) {
+        assert.ok(allowHeaders.includes(required), `Missing allowed header: ${required}`);
+      }
+      const exposeHeaders = (preflight.headers.get('access-control-expose-headers') ?? '')
+        .split(',')
+        .map((header) => header.trim().toLowerCase());
+      assert.ok(exposeHeaders.includes('www-authenticate'));
+      assert.ok(exposeHeaders.includes('mcp-session-id'));
+
+      const unauthorized = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          origin: allowedOrigin,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      assert.equal(unauthorized.status, 401);
+      assert.ok(unauthorized.headers.get('www-authenticate'));
+      const challengeExpose = (unauthorized.headers.get('access-control-expose-headers') ?? '')
+        .split(',')
+        .map((header) => header.trim().toLowerCase());
+      assert.ok(challengeExpose.includes('www-authenticate'));
+      assert.ok(challengeExpose.includes('mcp-session-id'));
     });
   });
 
