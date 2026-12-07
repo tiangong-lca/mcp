@@ -34,8 +34,8 @@ checkPaths:
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
-lastReviewedNote: 'MCP #138: documented ES256 JWT pre-check and JWKS-only fetch, local HTTP loopback host/CORS and MCP CORS headers, OpenLCA IPC loopback/entity/disposal/guidance fixes, and non-Study remote tool bounds.'
+lastReviewedCommit: 861531a4fefa9985d140452dcff3016659f8426a
+lastReviewedNote: 'MCP #140: documented removal of dead gRPC/proto/clean_object/mergeJsonTg code, shared src/_shared/hybrid_search.ts and src/_shared/supabase_client.ts helpers, and GLAD path-traversal/error redaction.'
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
@@ -75,15 +75,16 @@ Protected-resource metadata identifies `https://<project-ref>.supabase.co/auth/v
 
 ### Remote search wrappers
 
-These wrappers forward bearer auth and region headers to remote Edge Functions:
+These wrappers delegate to the shared `src/_shared/hybrid_search.ts` helper to forward optional bearer auth (omitting `Authorization` when unauthenticated in STDIO), region headers, redacted failure logs, and bounded requests to remote Edge Functions:
 
+- `src/_shared/hybrid_search.ts`
 - `src/tools/flow_hybrid_search.ts`
 - `src/tools/process_hybrid_search.ts`
 - `src/tools/life_cycle_model_hybrid_search.ts`
 
 They are wrappers, not the underlying search implementation.
 
-`src/_shared/config.ts` has no default Supabase backend or publishable key. All three search wrappers call the lazy `requireSupabaseBaseUrl()` guard before fetch. CRUD Edge commands and both CRUD/model process-lookup Supabase client factories use that same URL guard plus `requireSupabasePublishableKey()`. Local initialization and tools remain independent of those settings; the authenticated HTTP startup keeps its separate strict OAuth configuration checks. GLAD remains an explicitly separate public API dependency.
+`src/_shared/config.ts` has no default Supabase backend or publishable key. All three search wrappers call the lazy `requireSupabaseBaseUrl()` guard before fetch. CRUD Edge commands and the shared `src/_shared/supabase_client.ts` factory (used by both CRUD selects and lifecycle-model process lookups) use that same URL guard plus `requireSupabasePublishableKey()`. Local initialization and tools remain independent of those settings; the authenticated HTTP startup keeps its separate strict OAuth configuration checks. GLAD remains an explicitly separate public API dependency.
 
 ### GLAD dataset lookup
 
@@ -91,7 +92,7 @@ The GLAD tools call the public Global LCA Data Access API directly and require `
 
 - `src/tools/glad_dataset_search.ts`
 
-These tools are read-only API wrappers for dataset descriptor search and single dataset descriptor retrieval.
+These tools are read-only API wrappers for dataset descriptor search and single dataset descriptor retrieval. `Get_GLAD_Dataset_Tool` rejects path-traversal and separator segments (`..`, `.`, `/`, `\`) before constructing the upstream URL, and error handling redacts upstream response bodies and masks `GLAD_API_KEY`.
 
 ### CRUD and lifecyclemodel preprocessing
 
@@ -112,7 +113,7 @@ This cluster lives in:
 - `src/tools/openlca_ipc_system_processes_list.ts`
 - `src/tools/tidas_data_validation.ts`
 
-The active local OpenLCA integration uses `olca-ipc` (the `openlca_grpc.ts` file is scaffold only). All OpenLCA IPC tools validate `serverUrl` to loopback `http(s)` origins without credentials, query, or hash and write nothing to stdout. `OpenLCA_List_System_Processes_Tool` lists `ProductSystem` descriptors, `OpenLCA_Impact_Assessment_Tool` resolves `ProductSystem` (falling back to `Process`) and disposes results in `finally`, and the shared guidance constant across tool/resource/prompt directs step 1 to `OpenLCA_List_LCIA_Methods_Tool`. Non-Study remote tools share `src/_shared/remote_fetch.ts` for timeout + `extra.signal` cancellation, streaming byte caps, `redirect: 'error'`, default/max select limits (20/100), and GLAD `extraFilters` `pageSize` protection.
+The local OpenLCA integration uses `olca-ipc` (legacy gRPC/proto scaffolding has been removed). All OpenLCA IPC tools validate `serverUrl` to loopback `http(s)` origins without credentials, query, or hash and write nothing to stdout. `OpenLCA_List_System_Processes_Tool` lists `ProductSystem` descriptors, `OpenLCA_Impact_Assessment_Tool` resolves `ProductSystem` (falling back to `Process`) and disposes results in `finally`, and the shared guidance constant across tool/resource/prompt directs step 1 to `OpenLCA_List_LCIA_Methods_Tool`. Non-Study remote tools share `src/_shared/remote_fetch.ts` for timeout + `extra.signal` cancellation, streaming byte caps, `redirect: 'error'`, default/max select limits (20/100), and GLAD `extraFilters` `pageSize` protection.
 
 ## External Dependency Boundaries
 

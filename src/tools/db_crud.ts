@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EnhancedValidationResult } from '@tiangong-lca/tidas-sdk/core';
 import { z } from 'zod';
 import {
@@ -7,11 +7,8 @@ import {
   requireSupabasePublishableKey,
   x_region,
 } from '../_shared/config.js';
-import {
-  createBoundedFetch,
-  createRequestSignal,
-  readBoundedText,
-} from '../_shared/remote_fetch.js';
+import { createRequestSignal, readBoundedText } from '../_shared/remote_fetch.js';
+import { createSupabaseClient } from '../_shared/supabase_client.js';
 import { TidasValidationError } from '../_shared/tidas_validation.js';
 import { prepareLifecycleModelFile } from './life_cycle_model_file_tools.js';
 
@@ -475,38 +472,6 @@ async function prepareWritePayload(
   };
 }
 
-async function createSupabaseClient(
-  bearerKey?: string,
-  signal?: AbortSignal,
-): Promise<{ supabase: SupabaseClient; accessToken?: string }> {
-  const accessToken = bearerKey?.trim() || undefined;
-
-  const supabase = createClient(requireSupabaseBaseUrl(), requireSupabasePublishableKey(), {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-    global: {
-      ...(accessToken
-        ? {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          }
-        : {}),
-      fetch: createBoundedFetch({
-        signal,
-        maxBytes: SELECT_RESPONSE_MAX_BYTES,
-        redirect: 'error',
-        tooLargeMessage: 'Database select response exceeded the byte limit.',
-      }),
-    },
-  });
-
-  return { supabase, accessToken };
-}
-
 async function handleSelect(supabase: SupabaseClient, input: SelectInput): Promise<string> {
   const { table, limit, id, version, filters } = input;
   const keyColumn = getPrimaryKeyColumn(table);
@@ -738,7 +703,12 @@ async function performCrud(
   try {
     switch (input.operation) {
       case 'select': {
-        const { supabase } = await createSupabaseClient(bearerKey, signal);
+        const supabase = createSupabaseClient({
+          bearerKey,
+          signal,
+          maxBytes: SELECT_RESPONSE_MAX_BYTES,
+          tooLargeMessage: 'Database select response exceeded the byte limit.',
+        });
         return handleSelect(supabase, input);
       }
 

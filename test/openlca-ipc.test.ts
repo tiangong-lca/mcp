@@ -79,14 +79,28 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
     }
   });
 
-  it('lists ProductSystems, runs LCIA without stdout console.log, and disposes result', async () => {
+  it('lists ProductSystems, runs LCIA without stdout output, and disposes result', async () => {
     const originalFetch = globalThis.fetch;
     const originalConsoleLog = console.log;
+    const originalStdoutWrite = process.stdout.write.bind(process.stdout);
     const stdoutLogs: unknown[][] = [];
+    const stdoutChunks: string[] = [];
     const rpcCalls: RpcRequest[] = [];
 
-    console.log = (...args: unknown[]) => {
-      stdoutLogs.push(args);
+    const withStdoutSpy = async <T>(fn: () => Promise<T>): Promise<T> => {
+      console.log = (...args: unknown[]) => {
+        stdoutLogs.push(args);
+      };
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        return true;
+      }) as typeof process.stdout.write;
+      try {
+        return await fn();
+      } finally {
+        console.log = originalConsoleLog;
+        process.stdout.write = originalStdoutWrite;
+      }
     };
 
     globalThis.fetch = async (input, init) => {
@@ -176,35 +190,42 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
 
     const connection = await connectInMemory(initializeStdioServer());
     try {
-      const methodsRes = await connection.client.callTool({
-        name: 'OpenLCA_List_LCIA_Methods_Tool',
-        arguments: { serverUrl: 'http://127.0.0.1:8080' },
-      });
+      const methodsRes = await withStdoutSpy(() =>
+        connection.client.callTool({
+          name: 'OpenLCA_List_LCIA_Methods_Tool',
+          arguments: { serverUrl: 'http://127.0.0.1:8080' },
+        }),
+      );
       assert.notEqual(methodsRes.isError, true);
       const methods = JSON.parse(responseText(methodsRes)) as Array<{ id: string }>;
       assert.equal(methods[0]?.id, 'method-1');
 
-      const systemsRes = await connection.client.callTool({
-        name: 'OpenLCA_List_System_Processes_Tool',
-        arguments: { serverUrl: 'http://127.0.0.1:8080' },
-      });
+      const systemsRes = await withStdoutSpy(() =>
+        connection.client.callTool({
+          name: 'OpenLCA_List_System_Processes_Tool',
+          arguments: { serverUrl: 'http://127.0.0.1:8080' },
+        }),
+      );
       assert.notEqual(systemsRes.isError, true);
       const systems = JSON.parse(responseText(systemsRes)) as Array<{ id: string }>;
       assert.equal(systems[0]?.id, 'system-1');
 
-      const calcRes = await connection.client.callTool({
-        name: 'OpenLCA_Impact_Assessment_Tool',
-        arguments: {
-          productSystem: systems[0]!.id,
-          impactMethod: methods[0]!.id,
-          serverUrl: 'http://127.0.0.1:8080',
-        },
-      });
+      const calcRes = await withStdoutSpy(() =>
+        connection.client.callTool({
+          name: 'OpenLCA_Impact_Assessment_Tool',
+          arguments: {
+            productSystem: systems[0]!.id,
+            impactMethod: methods[0]!.id,
+            serverUrl: 'http://127.0.0.1:8080',
+          },
+        }),
+      );
       assert.notEqual(calcRes.isError, true);
       assert.deepEqual(JSON.parse(responseText(calcRes)), [
         { name: 'Global warming', value: 12.5, unit: 'kg CO2 eq' },
       ]);
       assert.equal(stdoutLogs.length, 0, 'OpenLCA tools must not write to stdout via console.log');
+      assert.equal(stdoutChunks.length, 0, 'OpenLCA tools must not write to process.stdout');
       assert.equal(
         rpcCalls.filter((call) => call.method === 'result/dispose').length,
         1,
@@ -299,11 +320,15 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
     }
   });
 
-  it('disposes the OpenLCA result even when calculation state returns an error or impact query fails', async () => {
+  it('disposes the OpenLCA result with zero stdout output even on calculation or disposal errors', async () => {
     const originalFetch = globalThis.fetch;
+    const originalConsoleLog = console.log;
+    const originalStdoutWrite = process.stdout.write.bind(process.stdout);
 
-    for (const failureMode of ['state_error', 'impacts_error'] as const) {
+    for (const failureMode of ['state_error', 'impacts_error', 'dispose_error'] as const) {
       const disposedIds: string[] = [];
+      const stdoutLogs: unknown[][] = [];
+      const stdoutChunks: string[] = [];
       globalThis.fetch = async (_input, init) => {
         const body = parseRpcBody(init?.body);
         switch (body.method) {
@@ -338,7 +363,7 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
                 jsonrpc: '2.0',
                 id: body.id,
                 result:
-                  failureMode === 'state_error'
+                  failureMode === 'state_error' || failureMode === 'dispose_error'
                     ? { '@id': `result-${failureMode}`, isReady: false, error: 'solver boom' }
                     : { '@id': `result-${failureMode}`, isReady: true },
               }),
@@ -348,6 +373,9 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
           case 'result/dispose': {
             const disposedId = body.params['@id'];
             disposedIds.push(typeof disposedId === 'string' ? disposedId : '');
+            if (failureMode === 'dispose_error') {
+              throw new Error('dispose transport failure');
+            }
             return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: 'ok' }));
           }
           default:
@@ -357,18 +385,44 @@ describe('OpenLCA IPC tools and LCA guidance regressions', () => {
 
       const connection = await connectInMemory(initializeLocalHttpServer());
       try {
-        const result = await connection.client.callTool({
-          name: 'OpenLCA_Impact_Assessment_Tool',
-          arguments: {
-            productSystem: 'system-1',
-            impactMethod: 'method-1',
-            serverUrl: 'http://localhost:8080',
-          },
-        });
+        console.log = (...args: unknown[]) => {
+          stdoutLogs.push(args);
+        };
+        process.stdout.write = ((chunk: string | Uint8Array) => {
+          stdoutChunks.push(
+            typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'),
+          );
+          return true;
+        }) as typeof process.stdout.write;
+        let result;
+        try {
+          result = await connection.client.callTool({
+            name: 'OpenLCA_Impact_Assessment_Tool',
+            arguments: {
+              productSystem: 'system-1',
+              impactMethod: 'method-1',
+              serverUrl: 'http://localhost:8080',
+            },
+          });
+        } finally {
+          console.log = originalConsoleLog;
+          process.stdout.write = originalStdoutWrite;
+        }
         assert.equal(result.isError, true, failureMode);
+        assert.match(
+          responseText(result),
+          failureMode === 'impacts_error'
+            ? /impacts transport failure/u
+            : /Calculation failed: solver boom/u,
+          failureMode,
+        );
         assert.deepEqual(disposedIds, [`result-${failureMode}`], failureMode);
+        assert.equal(stdoutLogs.length, 0, `${failureMode}: must not call console.log`);
+        assert.equal(stdoutChunks.length, 0, `${failureMode}: must not write to stdout`);
       } finally {
         globalThis.fetch = originalFetch;
+        console.log = originalConsoleLog;
+        process.stdout.write = originalStdoutWrite;
         await connection.close();
       }
     }

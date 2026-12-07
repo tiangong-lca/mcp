@@ -133,12 +133,24 @@ describe('Streamable HTTP transport', () => {
     });
   });
 
-  it('allows MCP protocol CORS request headers and exposes WWW-Authenticate and Mcp-Session-Id', async () => {
+  it('allows MCP protocol CORS request headers, verifies OPTIONS preflight, and rejects disallowed origins with 403', async () => {
     const allowedOrigin = 'https://client.example.com';
+    let verifyCalls = 0;
+    let serverCalls = 0;
+    const baseVerifier = validTokenVerifier();
     const app = createHttpApp({
       allowedOrigins: [allowedOrigin],
       resourceMetadataUrl,
-      tokenVerifier: validTokenVerifier(),
+      tokenVerifier: {
+        verifyAccessToken: async (token) => {
+          verifyCalls += 1;
+          return baseVerifier.verifyAccessToken(token);
+        },
+      },
+      serverFactory: () => {
+        serverCalls += 1;
+        return new McpServer({ name: 'cors-origin-test', version: '1.0.0' });
+      },
     });
 
     await withHttpServer(app, async (baseUrl) => {
@@ -153,6 +165,13 @@ describe('Streamable HTTP transport', () => {
       });
       assert.equal(preflight.status, 200);
       assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+      assert.match(preflight.headers.get('vary') ?? '', /Origin/iu);
+      const allowMethods = (preflight.headers.get('access-control-allow-methods') ?? '')
+        .split(',')
+        .map((method) => method.trim().toUpperCase());
+      for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
+        assert.ok(allowMethods.includes(method), `Missing allowed method: ${method}`);
+      }
       const allowHeaders = (preflight.headers.get('access-control-allow-headers') ?? '')
         .split(',')
         .map((header) => header.trim().toLowerCase());
@@ -171,6 +190,46 @@ describe('Streamable HTTP transport', () => {
         .map((header) => header.trim().toLowerCase());
       assert.ok(exposeHeaders.includes('www-authenticate'));
       assert.ok(exposeHeaders.includes('mcp-session-id'));
+
+      for (const disallowedOrigin of [
+        'https://evil.example',
+        'https://client.example.com.evil.example',
+        'http://client.example.com',
+        'null',
+      ]) {
+        const blockedPreflight = await fetch(`${baseUrl}/mcp`, {
+          method: 'OPTIONS',
+          headers: {
+            origin: disallowedOrigin,
+            'access-control-request-method': 'POST',
+          },
+        });
+        assert.equal(blockedPreflight.status, 403, `OPTIONS ${disallowedOrigin}`);
+        assert.equal(blockedPreflight.headers.get('access-control-allow-origin'), null);
+        assert.deepEqual(await parseJson(blockedPreflight), {
+          error: 'origin_not_allowed',
+          error_description: 'The request origin is not allowed',
+        });
+
+        const blockedPost = await fetch(`${baseUrl}/mcp`, {
+          method: 'POST',
+          headers: {
+            origin: disallowedOrigin,
+            authorization: 'Bearer valid-token',
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        });
+        assert.equal(blockedPost.status, 403, `POST ${disallowedOrigin}`);
+        assert.equal(blockedPost.headers.get('access-control-allow-origin'), null);
+        assert.deepEqual(await parseJson(blockedPost), {
+          error: 'origin_not_allowed',
+          error_description: 'The request origin is not allowed',
+        });
+      }
+      assert.equal(verifyCalls, 0, 'Disallowed origins must be rejected before bearer auth');
+      assert.equal(serverCalls, 0, 'Disallowed origins must be rejected before server creation');
 
       const unauthorized = await fetch(`${baseUrl}/mcp`, {
         method: 'POST',
