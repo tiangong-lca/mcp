@@ -252,24 +252,65 @@ function assertGladApiKey(): string {
   return glad_api_key;
 }
 
-function buildGladErrorMessage(status: number, statusText: string, body: string): string {
-  const trimmedBody = body.trim();
-
-  if (trimmedBody.startsWith('<!DOCTYPE html') || trimmedBody.startsWith('<html')) {
-    return `GLAD API returned an HTML page instead of JSON (HTTP ${status} ${statusText}). This usually means Cloudflare or browser verification blocked this Node.js runtime before the GLAD API processed the api-key. Verify this runtime can reach GLAD directly, or point GLAD_API_BASE_URL at an accessible GLAD-compatible API endpoint.`;
+function assertSafeGladPathSegment(value: string, fieldName: 'refId' | 'dataProvider'): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    value.includes('..') ||
+    value.includes('/') ||
+    value.includes('\\') ||
+    value.includes('\0')
+  ) {
+    throw new Error(
+      `Invalid GLAD ${fieldName}: path traversal segments ("..", ".", "/", "\\") are not allowed.`,
+    );
   }
+  return value;
+}
 
+function redactGladSecrets(message: string): string {
+  return glad_api_key ? message.replaceAll(glad_api_key, '[REDACTED]') : message;
+}
+
+function isHtmlResponse(response: Response, bodyPrefix: string): boolean {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (contentType.includes('text/html')) {
+    return true;
+  }
+  return /^<(?:!doctype\s+html|html)\b/iu.test(bodyPrefix.trim());
+}
+
+async function readErrorPrefix(response: Response, signal: AbortSignal): Promise<string> {
+  const body = response.body;
+  if (!body) {
+    return '';
+  }
+  const reader = body.getReader();
+  const abort = () => void reader.cancel().catch(() => undefined);
+  signal.addEventListener('abort', abort, { once: true });
   try {
-    const parsed = JSON.parse(trimmedBody) as unknown;
-    if (typeof parsed === 'object' && parsed !== null && 'message' in parsed) {
-      return `GLAD API request failed (HTTP ${status} ${statusText}): ${String(parsed.message)}`;
+    signal.throwIfAborted();
+    const chunk = await reader.read();
+    if (chunk.done || !chunk.value) {
+      return '';
     }
-  } catch {
-    // Fall through to the plain-text preview below.
+    return Buffer.from(chunk.value.subarray(0, 256)).toString('utf8');
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+function buildGladErrorMessage(status: number, statusText: string, isHtml: boolean): string {
+  const statusLabel = statusText ? `${status} ${statusText}` : String(status);
+  if (isHtml) {
+    return `GLAD API returned an HTML page instead of JSON (HTTP ${statusLabel}). This usually means Cloudflare or browser verification blocked this Node.js runtime before the GLAD API processed the api-key. Verify this runtime can reach GLAD directly, or point GLAD_API_BASE_URL at an accessible GLAD-compatible API endpoint.`;
   }
 
-  const preview = trimmedBody.slice(0, 500);
-  return `GLAD API request failed (HTTP ${status} ${statusText})${preview ? `: ${preview}` : ''}`;
+  return `GLAD API request failed (HTTP ${statusLabel}).`;
 }
 
 async function requestGladJson<T>(url: URL, signal?: AbortSignal): Promise<T> {
@@ -288,6 +329,13 @@ async function requestGladJson<T>(url: URL, signal?: AbortSignal): Promise<T> {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`GLAD API redirect rejected (HTTP ${response.status}).`);
   }
+  if (!response.ok) {
+    const prefix = await readErrorPrefix(response, requestSignal);
+    throw new Error(
+      buildGladErrorMessage(response.status, response.statusText, isHtmlResponse(response, prefix)),
+    );
+  }
+
   const text = await readBoundedText(
     response,
     GLAD_RESPONSE_MAX_BYTES,
@@ -295,16 +343,10 @@ async function requestGladJson<T>(url: URL, signal?: AbortSignal): Promise<T> {
     'GLAD API response exceeded the byte limit.',
   );
 
-  if (!response.ok) {
-    throw new Error(buildGladErrorMessage(response.status, response.statusText, text));
-  }
-
   try {
     return JSON.parse(text) as T;
-  } catch (error) {
-    throw new Error(
-      `GLAD API returned a non-JSON success response from ${url.pathname}: ${(error as Error).message}`,
-    );
+  } catch {
+    throw new Error(`GLAD API returned a non-JSON success response from ${url.pathname}.`);
   }
 }
 
@@ -332,9 +374,16 @@ async function getGladDataset(
   input: GladGetDatasetInput,
   signal?: AbortSignal,
 ): Promise<GladGetDatasetOutput> {
-  const url = createGladUrl(
-    `/search/index/${encodeURIComponent(input.refId)}/${encodeURIComponent(input.dataProvider)}`,
-  );
+  const refId = assertSafeGladPathSegment(input.refId, 'refId');
+  const dataProvider = assertSafeGladPathSegment(input.dataProvider, 'dataProvider');
+  const encodedRefId = encodeURIComponent(refId);
+  const encodedDataProvider = encodeURIComponent(dataProvider);
+  const baseUrl = new URL(glad_api_base_url.replace(/\/+$/u, ''));
+  const expectedPath = `${baseUrl.pathname.replace(/\/+$/u, '')}/search/index/${encodedRefId}/${encodedDataProvider}`;
+  const url = createGladUrl(`/search/index/${encodedRefId}/${encodedDataProvider}`);
+  if (url.origin !== baseUrl.origin || url.pathname !== expectedPath) {
+    throw new Error('Invalid GLAD dataset path.');
+  }
   const dataSet = await requestGladJson<Record<string, unknown>>(url, signal);
 
   return {
@@ -360,7 +409,7 @@ function toSuccessResult(output: GladSearchOutput | GladGetDatasetOutput) {
 }
 
 function toErrorResult(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = redactGladSecrets(error instanceof Error ? error.message : String(error));
 
   return {
     isError: true,

@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: '2026-12-07'
-lastReviewedCommit: '4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3'
-lastReviewedNote: 'MCP #138: reviewed Tier-1 P0 runtime and tool hardening; src/_shared/openlca.ts and src/_shared/remote_fetch.ts are covered by existing src/_shared/** ownership and transport-and-auth governance rules.'
+lastReviewedCommit: '861531a4fefa9985d140452dcff3016659f8426a'
+lastReviewedNote: 'MCP #140: removed dead OpenLCA gRPC/proto routing paths and clean_object.ts; added shared src/_shared/hybrid_search.ts and src/_shared/supabase_client.ts helpers under remote-search-wrappers routing alongside offline behavioral regression tests.'
 
 catalog:
   repos:
@@ -198,6 +198,8 @@ routing:
         - src/resources/**
     remote-search-wrappers:
       paths:
+        - src/_shared/hybrid_search.ts
+        - src/_shared/supabase_client.ts
         - src/tools/flow_hybrid_search.ts
         - src/tools/process_hybrid_search.ts
         - src/tools/life_cycle_model_hybrid_search.ts
@@ -205,10 +207,7 @@ routing:
     openlca-tidas:
       paths:
         - src/tools/openlca_ipc_*.ts
-        - src/tools/openlca_grpc.ts
         - src/tools/tidas_data_validation.ts
-        - src/_shared/olca.proto
-        - src/_shared/services.proto
         - test/**
     validation-runtime:
       paths:

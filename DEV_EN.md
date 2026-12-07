@@ -23,8 +23,8 @@ checkPaths:
   - test/**
   - scripts/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
-lastReviewedNote: 'MCP #138: reviewed Tier-1 P0 hardening (local HTTP binds 127.0.0.1 with loopback CORS, ES256 pre-check and JWKS-only auth fetch, MCP CORS headers, OpenLCA IPC loopback/entity/disposal/guidance fixes, and bounded non-Study remote tools); maintainer setup and deployment commands remain unchanged.'
+lastReviewedCommit: 861531a4fefa9985d140452dcff3016659f8426a
+lastReviewedNote: 'MCP #140: reviewed Phase-2 cleanup (dead gRPC/proto/clean_object/mergeJsonTg removal, unified hybrid-search and Supabase client helpers, GLAD path-traversal and error redaction) and offline behavioral regression tests; maintainer setup and deployment commands remain unchanged.'
 related:
   - AGENTS.md
   - .docpact/config.yaml

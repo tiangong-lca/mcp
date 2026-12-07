@@ -3,6 +3,8 @@ import './helpers/glad-env.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { format } from 'node:util';
+import { initializeServer as initializeStdioServer } from '../src/_shared/init_server.js';
 import { initializeServer as initializeHttpServer } from '../src/_shared/init_server_http.js';
 import { regCrudTool } from '../src/tools/db_crud.js';
 import { regGladDatasetTools } from '../src/tools/glad_dataset_search.js';
@@ -324,6 +326,86 @@ describe('non-Study remote tool bounds, timeouts, and cancellation', () => {
       globalThis.fetch = originalFetch;
       console.error = originalConsoleError;
       await connection.close();
+    }
+  });
+
+  it('omits Authorization header when unauthenticated in STDIO and redacts hybrid search failure logs', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalConsoleLog = console.log;
+    const originalConsoleError = console.error;
+    const stdoutLogs: unknown[][] = [];
+    const stderrLogs: string[] = [];
+    const seenHeaders: Array<{ url: string; authorization: string | null }> = [];
+
+    console.log = (...args: unknown[]) => {
+      stdoutLogs.push(args);
+    };
+    console.error = (...args: unknown[]) => {
+      stderrLogs.push(format(...args));
+    };
+
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      seenHeaders.push({
+        url: request.url,
+        authorization: request.headers.get('authorization'),
+      });
+      return new Response(JSON.stringify({ rows: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const connection = await connectInMemory(initializeStdioServer());
+    const blankTokenConnection = await connectInMemory(initializeStdioServer('   '));
+    try {
+      for (const toolName of [
+        'Search_Flows_Tool',
+        'Search_Processes_Tool',
+        'Search_Life_Cycle_Models_Tool',
+      ]) {
+        const res = await connection.client.callTool({
+          name: toolName,
+          arguments: { query: 'steel' },
+        });
+        assert.notEqual(res.isError, true, toolName);
+      }
+
+      const blankRes = await blankTokenConnection.client.callTool({
+        name: 'Search_Flows_Tool',
+        arguments: { query: 'steel' },
+      });
+      assert.notEqual(blankRes.isError, true);
+
+      assert.equal(seenHeaders.length, 4);
+      for (const entry of seenHeaders) {
+        assert.equal(
+          entry.authorization,
+          null,
+          `${entry.url} must omit Authorization instead of sending Bearer undefined`,
+        );
+      }
+
+      const secretErrorSentinel = 'SENTINEL_HYBRID_RAW_ERROR_DETAIL';
+      globalThis.fetch = async () => {
+        throw new Error(secretErrorSentinel);
+      };
+      const failedRes = await connection.client.callTool({
+        name: 'Search_Processes_Tool',
+        arguments: { query: 'steel' },
+      });
+      assert.equal(failedRes.isError, true);
+      assert.equal(stdoutLogs.length, 0);
+      const renderedErrors = stderrLogs.join('\n');
+      assert.match(renderedErrors, /HYBRID_SEARCH_FAILED/u);
+      assert.match(renderedErrors, /process_hybrid_search/u);
+      assert.doesNotMatch(renderedErrors, new RegExp(secretErrorSentinel, 'u'));
+      assert.doesNotMatch(renderedErrors, /Error:|at .*\.(?:ts|js):\d+/u);
+    } finally {
+      globalThis.fetch = originalFetch;
+      console.log = originalConsoleLog;
+      console.error = originalConsoleError;
+      await Promise.all([connection.close(), blankTokenConnection.close()]);
     }
   });
 

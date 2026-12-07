@@ -7,12 +7,6 @@
       "rules": {
         "typescript/no-floating-promises": "off"
       }
-    },
-    {
-      "files": ["src/tools/openlca_grpc.ts"],
-      "rules": {
-        "unicorn/no-empty-file": "off"
-      }
     }
   ]
 }

@@ -1,12 +1,11 @@
 import dagre from '@dagrejs/dagre';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createLifeCycleModel,
   type EnhancedValidationResult,
   type NormalizedValidationIssue,
 } from '@tiangong-lca/tidas-sdk/core';
-import { requireSupabaseBaseUrl, requireSupabasePublishableKey } from '../_shared/config.js';
-import { createBoundedFetch } from '../_shared/remote_fetch.js';
+import { createSupabaseClient } from '../_shared/supabase_client.js';
 import { TidasValidationError } from '../_shared/tidas_validation.js';
 
 const PROCESS_LOOKUP_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
@@ -36,7 +35,6 @@ const BODY_TEXT_COLOR = '#000';
 
 type LifecycleModelPayload = {
   jsonOrdered: JsonRecord;
-  providedJsonTg?: JsonRecord;
   sourceFormat: 'native' | 'platform_bundle' | 'raw_record' | 'direct_fields';
 };
 
@@ -130,9 +128,6 @@ function normalizeLifecycleModelPayload(rawPayload: unknown): LifecycleModelPayl
   if (payload.json_ordered) {
     return {
       jsonOrdered: toJsonRecord(payload.json_ordered, 'payload.json_ordered must be an object.'),
-      providedJsonTg: payload.json_tg
-        ? toJsonRecord(payload.json_tg, 'payload.json_tg must be an object.')
-        : undefined,
       sourceFormat: 'raw_record',
     };
   }
@@ -140,9 +135,6 @@ function normalizeLifecycleModelPayload(rawPayload: unknown): LifecycleModelPayl
   if (payload.jsonOrdered) {
     return {
       jsonOrdered: toJsonRecord(payload.jsonOrdered, 'payload.jsonOrdered must be an object.'),
-      providedJsonTg: payload.jsonTg
-        ? toJsonRecord(payload.jsonTg, 'payload.jsonTg must be an object.')
-        : undefined,
       sourceFormat: 'direct_fields',
     };
   }
@@ -154,9 +146,6 @@ function normalizeLifecycleModelPayload(rawPayload: unknown): LifecycleModelPayl
         jsonOrdered,
         'payload must contain a lifeCycleModelDataSet object.',
       ),
-      providedJsonTg: json_tg
-        ? toJsonRecord(json_tg, 'payload.json_tg must be an object.')
-        : undefined,
       sourceFormat: json_tg ? 'platform_bundle' : 'native',
     };
   }
@@ -287,8 +276,17 @@ function extractInternalId(value: unknown): string {
   if (typeof value === 'string') {
     return value;
   }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
   const candidate = asRecord(value)['@id'];
-  return typeof candidate === 'string' ? candidate : '';
+  if (typeof candidate === 'string') {
+    return candidate;
+  }
+  if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+    return String(candidate);
+  }
+  return '';
 }
 
 function processInstancesFromModel(jsonOrdered: JsonRecord): Array<JsonRecord> {
@@ -366,38 +364,6 @@ function modelEdgesFromConnections(processInstances: Array<JsonRecord>): ModelEd
   }
 
   return edges;
-}
-
-async function createSupabaseClient(
-  bearerKey?: string,
-  signal?: AbortSignal,
-): Promise<{ supabase: SupabaseClient }> {
-  const accessToken = bearerKey?.trim() || undefined;
-
-  const supabase = createClient(requireSupabaseBaseUrl(), requireSupabasePublishableKey(), {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-    global: {
-      ...(accessToken
-        ? {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          }
-        : {}),
-      fetch: createBoundedFetch({
-        signal,
-        maxBytes: PROCESS_LOOKUP_RESPONSE_MAX_BYTES,
-        redirect: 'error',
-        tooLargeMessage: 'Referenced process lookup response exceeded the byte limit.',
-      }),
-    },
-  });
-
-  return { supabase };
 }
 
 function buildFallbackProcessLookup(
@@ -730,36 +696,6 @@ function buildPortSpec(
       overrideQuantitativeReference || exchange?.quantitativeReference === true,
     allocations: exchange?.allocations as JsonValue | undefined,
   };
-}
-
-function mergeJsonTg(
-  generated: JsonRecord,
-  provided: JsonRecord | undefined,
-  preferProvidedJsonTg: boolean,
-): { jsonTg: JsonRecord; source: 'generated' | 'provided' | 'merged' } {
-  if (!provided || !preferProvidedJsonTg) {
-    return { jsonTg: generated, source: 'generated' };
-  }
-
-  const providedXflow = asRecord(provided.xflow);
-  const providedSubmodels = ensureArray(
-    provided.submodels as JsonRecord | JsonRecord[] | undefined,
-  );
-
-  const jsonTg: JsonRecord = {
-    ...cloneJson(generated),
-    ...cloneJson(provided),
-    xflow:
-      Object.keys(providedXflow).length > 0
-        ? cloneJson(providedXflow)
-        : cloneJson(asRecord(generated.xflow)),
-    submodels:
-      providedSubmodels.length > 0
-        ? cloneJson(providedSubmodels)
-        : cloneJson(ensureArray(generated.submodels as JsonRecord | JsonRecord[] | undefined)),
-  };
-
-  return { jsonTg, source: 'merged' };
 }
 
 function generateJsonTg(
@@ -1110,7 +1046,7 @@ export type PreparedLifecycleModelFile = {
   sourceFormat: LifecycleModelPayload['sourceFormat'];
   lifecycleModelId: string;
   lifecycleModelVersion: string;
-  jsonTgSource: 'generated' | 'provided' | 'merged';
+  jsonTgSource: 'generated';
   processCount: number;
   nodeCount: number;
   edgeCount: number;
@@ -1126,7 +1062,6 @@ type PrepareLifecycleModelFileInput = {
   payload: unknown;
   id?: string;
   version?: string;
-  preferProvidedJsonTg?: boolean;
 };
 
 export async function prepareLifecycleModelFile(
@@ -1134,7 +1069,6 @@ export async function prepareLifecycleModelFile(
   bearerKey?: string,
   signal?: AbortSignal,
 ): Promise<PreparedLifecycleModelFile> {
-  const preferProvidedJsonTg = input.preferProvidedJsonTg ?? false;
   const normalized = normalizeLifecycleModelPayload(input.payload);
   const jsonOrdered = normalized.jsonOrdered;
   const validator = createLifecycleModelValidator(jsonOrdered);
@@ -1142,25 +1076,29 @@ export async function prepareLifecycleModelFile(
   const processInstances = graphProcessInstancesFromModel(jsonOrdered);
   const modelId = input.id ?? getModelUuid(jsonOrdered);
   const modelVersion = input.version ?? getModelVersion(jsonOrdered);
-  const { supabase } = await createSupabaseClient(bearerKey, signal);
+  const supabase = createSupabaseClient({
+    bearerKey,
+    signal,
+    maxBytes: PROCESS_LOOKUP_RESPONSE_MAX_BYTES,
+    tooLargeMessage: 'Referenced process lookup response exceeded the byte limit.',
+  });
   const processLookups = await fetchProcessLookups(supabase, processInstances);
   const generatedJsonTg = generateJsonTg(jsonOrdered, processInstances, processLookups);
-  const merged = mergeJsonTg(generatedJsonTg, normalized.providedJsonTg, preferProvidedJsonTg);
   const validation = deriveRuleVerification(enhancedValidation);
 
   return {
     sourceFormat: normalized.sourceFormat,
     lifecycleModelId: modelId,
     lifecycleModelVersion: modelVersion,
-    jsonTgSource: merged.source,
+    jsonTgSource: 'generated',
     processCount: processInstances.length,
-    nodeCount: ensureArray(asRecord(merged.jsonTg.xflow).nodes as JsonValue[] | undefined).length,
-    edgeCount: ensureArray(asRecord(merged.jsonTg.xflow).edges as JsonValue[] | undefined).length,
-    submodelCount: ensureArray(merged.jsonTg.submodels as JsonValue[] | undefined).length,
+    nodeCount: ensureArray(asRecord(generatedJsonTg.xflow).nodes as JsonValue[] | undefined).length,
+    edgeCount: ensureArray(asRecord(generatedJsonTg.xflow).edges as JsonValue[] | undefined).length,
+    submodelCount: ensureArray(generatedJsonTg.submodels as JsonValue[] | undefined).length,
     ruleVerification: validation.ruleVerification,
     validationIssueCount: validation.issueCount,
     validationIssues: validation.validationIssues,
     jsonOrdered,
-    jsonTg: merged.jsonTg,
+    jsonTg: generatedJsonTg,
   };
 }
