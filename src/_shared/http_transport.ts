@@ -2,10 +2,41 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Express, Request, Response } from 'express';
 
-export function installCors(app: Express, allowedOrigins?: ReadonlySet<string>): void {
+const LOOPBACK_ORIGIN_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export function isLoopbackOrigin(origin: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  return (
+    url.origin === origin &&
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    url.pathname === '/' &&
+    LOOPBACK_ORIGIN_HOSTS.has(url.hostname)
+  );
+}
+
+export function installCors(
+  app: Express,
+  allowedOrigins?: ReadonlySet<string> | ((origin: string) => boolean),
+): void {
+  const isAllowed =
+    typeof allowedOrigins === 'function'
+      ? allowedOrigins
+      : allowedOrigins
+        ? (origin: string) => allowedOrigins.has(origin)
+        : undefined;
+
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && allowedOrigins && !allowedOrigins.has(origin)) {
+    if (origin && isAllowed && !isAllowed(origin)) {
       res.status(403).json({
         error: 'origin_not_allowed',
         error_description: 'The request origin is not allowed',
@@ -13,13 +44,17 @@ export function installCors(app: Express, allowedOrigins?: ReadonlySet<string>):
       return;
     }
     if (origin) {
-      res.header('Access-Control-Allow-Origin', allowedOrigins ? origin : '*');
+      res.header('Access-Control-Allow-Origin', isAllowed ? origin : '*');
       res.vary('Origin');
-    } else if (!allowedOrigins) {
+    } else if (!isAllowed) {
       res.header('Access-Control-Allow-Origin', '*');
     }
     res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.header(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-Id',
+    );
+    res.header('Access-Control-Expose-Headers', 'WWW-Authenticate, Mcp-Session-Id');
 
     if (req.method === 'OPTIONS') {
       res.sendStatus(200);

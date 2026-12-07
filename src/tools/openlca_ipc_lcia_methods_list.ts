@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as o from 'olca-ipc';
 import { z } from 'zod';
+import { validateOpenLcaServerUrl } from '../_shared/openlca.js';
 
 const input_schema = {
   serverUrl: z.string().default('http://localhost:8080').describe('OpenLCA IPC server URL'),
@@ -11,13 +12,12 @@ async function listLCIAMethods({
 }: {
   serverUrl?: string;
 }): Promise<string> {
-  const client = o.IpcClient.on(serverUrl);
+  const client = o.IpcClient.on(validateOpenLcaServerUrl(serverUrl));
 
   const impactMethods = await client.getDescriptors(o.RefType.ImpactMethod);
   if (impactMethods.length === 0) {
     throw new Error('No LICA methods found');
   }
-  console.log(impactMethods);
   const resultsObj = impactMethods.map((sys) => {
     // Create full object
     const result: Record<string, any> = {

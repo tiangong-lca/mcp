@@ -23,8 +23,8 @@ checkPaths:
   - test/**
   - scripts/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 155a1270fd86066d29f8c4904d5373e3a1a6f3cf
-lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; maintainer setup and runtime procedures remain unchanged.'
+lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
+lastReviewedNote: 'MCP #138: reviewed Tier-1 P0 hardening (local HTTP binds 127.0.0.1 with loopback CORS, ES256 pre-check and JWKS-only auth fetch, MCP CORS headers, OpenLCA IPC loopback/entity/disposal/guidance fixes, and bounded non-Study remote tools); maintainer setup and deployment commands remain unchanged.'
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -22,8 +22,8 @@ checkPaths:
   - test/**
   - scripts/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: 155a1270fd86066d29f8c4904d5373e3a1a6f3cf
-lastReviewedNote: 'MCP #128：复核 package.json 元数据与 README 公开站点链接更新；维护开发流程与运行契约保持不变。'
+lastReviewedCommit: 4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3
+lastReviewedNote: 'MCP #138：复核 Tier-1 P0 安全与稳定性修复（本地 HTTP 默认绑定 127.0.0.1 与回环 CORS、ES256 预检与仅 JWKS 鉴权请求、MCP CORS 协议头、OpenLCA 回环校验/实体对齐/结果释放/指引修复及非 Study 远端工具边界）；维护开发与部署步骤保持不变。'
 related:
   - AGENTS.md
   - .docpact/config.yaml

@@ -7,8 +7,17 @@ import {
   requireSupabasePublishableKey,
   x_region,
 } from '../_shared/config.js';
+import {
+  createBoundedFetch,
+  createRequestSignal,
+  readBoundedText,
+} from '../_shared/remote_fetch.js';
 import { TidasValidationError } from '../_shared/tidas_validation.js';
 import { prepareLifecycleModelFile } from './life_cycle_model_file_tools.js';
+
+export const DEFAULT_SELECT_LIMIT = 20;
+export const MAX_SELECT_LIMIT = 100;
+const SELECT_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type FilterValue = string | number | boolean | null;
@@ -50,9 +59,12 @@ const toolParamsSchema = {
   limit: z
     .number()
     .int()
-    .positive()
+    .min(1)
+    .max(MAX_SELECT_LIMIT)
     .optional()
-    .describe('Maximum number of records to return (select only).'),
+    .describe(
+      `Maximum number of records to return (select only; default: ${DEFAULT_SELECT_LIMIT}, max: ${MAX_SELECT_LIMIT}).`,
+    ),
   id: z
     .string()
     .uuid()
@@ -212,7 +224,9 @@ async function executeEdgeCommand(
   command: EdgeCommandName,
   accessToken: string,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  const requestSignal = createRequestSignal(signal);
   const response = await fetch(`${requireSupabaseBaseUrl()}/functions/v1/${command}`, {
     method: 'POST',
     headers: {
@@ -223,15 +237,19 @@ async function executeEdgeCommand(
       'x-region': x_region,
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15_000),
+    redirect: 'error',
+    signal: requestSignal,
   });
-  const text = await response.text();
-  if (Buffer.byteLength(text, 'utf8') > DATASET_COMMAND_RESPONSE_MAX_BYTES) {
-    throw new Error('Dataset command response exceeded the byte limit.');
-  }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`Dataset command failed with HTTP ${response.status}.`);
   }
+  const text = await readBoundedText(
+    response,
+    DATASET_COMMAND_RESPONSE_MAX_BYTES,
+    requestSignal,
+    'Dataset command response exceeded the byte limit.',
+  );
 
   let parsed: unknown;
   try {
@@ -253,8 +271,9 @@ async function executeDatasetCommand(
   command: DatasetCommandName,
   accessToken: string,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  const envelope = await executeEdgeCommand(command, accessToken, payload);
+  const envelope = await executeEdgeCommand(command, accessToken, payload, signal);
   if (!('data' in envelope)) {
     throw new Error('Dataset command returned an invalid envelope.');
   }
@@ -270,8 +289,14 @@ type LifecycleBundleSaveResult = {
 async function executeLifecycleBundleSave(
   accessToken: string,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<LifecycleBundleSaveResult> {
-  const envelope = await executeEdgeCommand('save_lifecycle_model_bundle', accessToken, payload);
+  const envelope = await executeEdgeCommand(
+    'save_lifecycle_model_bundle',
+    accessToken,
+    payload,
+    signal,
+  );
   const modelId = envelope['modelId'];
   const version = envelope['version'];
   const lifecycleModel = envelope['lifecycleModel'];
@@ -290,8 +315,14 @@ async function executeLifecycleBundleSave(
 async function executeLifecycleBundleDelete(
   accessToken: string,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ modelId: string; version: string }> {
-  const envelope = await executeEdgeCommand('delete_lifecycle_model_bundle', accessToken, payload);
+  const envelope = await executeEdgeCommand(
+    'delete_lifecycle_model_bundle',
+    accessToken,
+    payload,
+    signal,
+  );
   const modelId = envelope['modelId'];
   const version = envelope['version'];
   if (typeof modelId !== 'string' || typeof version !== 'string') {
@@ -398,6 +429,7 @@ async function prepareWritePayload(
   inputId: string | undefined,
   inputVersion: string | undefined,
   bearerKey?: string,
+  signal?: AbortSignal,
 ): Promise<PreparedWritePayload> {
   if (table !== 'lifecyclemodels') {
     await validateJsonOrdered(table, jsonOrdered);
@@ -415,6 +447,7 @@ async function prepareWritePayload(
       payload: jsonOrdered,
     },
     bearerKey,
+    signal,
   );
 
   if (inputId && inputId !== prepared.lifecycleModelId) {
@@ -444,6 +477,7 @@ async function prepareWritePayload(
 
 async function createSupabaseClient(
   bearerKey?: string,
+  signal?: AbortSignal,
 ): Promise<{ supabase: SupabaseClient; accessToken?: string }> {
   const accessToken = bearerKey?.trim() || undefined;
 
@@ -453,15 +487,21 @@ async function createSupabaseClient(
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
-    ...(accessToken
-      ? {
-          global: {
+    global: {
+      ...(accessToken
+        ? {
             headers: {
               Authorization: `Bearer ${accessToken}`,
             },
-          },
-        }
-      : {}),
+          }
+        : {}),
+      fetch: createBoundedFetch({
+        signal,
+        maxBytes: SELECT_RESPONSE_MAX_BYTES,
+        redirect: 'error',
+        tooLargeMessage: 'Database select response exceeded the byte limit.',
+      }),
+    },
   });
 
   return { supabase, accessToken };
@@ -490,9 +530,8 @@ async function handleSelect(supabase: SupabaseClient, input: SelectInput): Promi
     queryBuilder = queryBuilder.eq('version', version);
   }
 
-  if (limit) {
-    queryBuilder = queryBuilder.limit(limit);
-  }
+  const effectiveLimit = Math.min(limit ?? DEFAULT_SELECT_LIMIT, MAX_SELECT_LIMIT);
+  queryBuilder = queryBuilder.limit(effectiveLimit);
 
   const { data, error } = await queryBuilder;
 
@@ -509,6 +548,7 @@ async function handleInsert(
   accessToken: string | undefined,
   input: InsertInput,
   preparedWrite: PreparedWritePayload,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { table, jsonOrdered, id, version } = input;
 
@@ -526,6 +566,7 @@ async function handleInsert(
     const result = await executeLifecycleBundleSave(
       requireAccessToken(accessToken),
       buildLifecycleBundleSavePlan('create', resolvedId, undefined, preparedWrite),
+      signal,
     );
     return JSON.stringify({
       id: result.modelId,
@@ -551,6 +592,7 @@ async function handleInsert(
         ? { ruleVerification: preparedWrite.payload.rule_verification }
         : {}),
     },
+    signal,
   );
   const rows = sanitizeRowsForOutput(table, commandDataRows(commandData));
   const commandVersion =
@@ -574,6 +616,7 @@ async function handleUpdate(
   accessToken: string | undefined,
   input: UpdateInput,
   preparedWrite: PreparedWritePayload,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { table, id, version, jsonOrdered } = input;
 
@@ -597,6 +640,7 @@ async function handleUpdate(
     const result = await executeLifecycleBundleSave(
       requireAccessToken(accessToken),
       buildLifecycleBundleSavePlan('update', resolvedId, resolvedVersion, preparedWrite),
+      signal,
     );
     return JSON.stringify({
       id: result.modelId,
@@ -623,6 +667,7 @@ async function handleUpdate(
         ? { ruleVerification: preparedWrite.payload.rule_verification }
         : {}),
     },
+    signal,
   );
   const rows = ensureRows(
     commandDataRows(commandData),
@@ -642,7 +687,11 @@ async function handleUpdate(
   });
 }
 
-async function handleDelete(accessToken: string | undefined, input: DeleteInput): Promise<string> {
+async function handleDelete(
+  accessToken: string | undefined,
+  input: DeleteInput,
+  signal?: AbortSignal,
+): Promise<string> {
   const { table, id, version } = input;
 
   if (id === undefined) {
@@ -654,10 +703,14 @@ async function handleDelete(accessToken: string | undefined, input: DeleteInput)
   }
 
   if (table === 'lifecyclemodels') {
-    const result = await executeLifecycleBundleDelete(requireAccessToken(accessToken), {
-      modelId: id,
-      version,
-    });
+    const result = await executeLifecycleBundleDelete(
+      requireAccessToken(accessToken),
+      {
+        modelId: id,
+        version,
+      },
+      signal,
+    );
     return JSON.stringify({
       id: result.modelId,
       version: result.version,
@@ -669,6 +722,7 @@ async function handleDelete(accessToken: string | undefined, input: DeleteInput)
     'app_dataset_delete',
     requireAccessToken(accessToken),
     { table, id, version },
+    signal,
   );
   const rows = ensureRows(commandDataRows(commandData), 'Delete command returned no row evidence.');
 
@@ -679,11 +733,12 @@ async function performCrud(
   input: CrudOperationInput,
   bearerKey?: string,
   dependencies: CrudToolDependencies = {},
+  signal?: AbortSignal,
 ): Promise<string> {
   try {
     switch (input.operation) {
       case 'select': {
-        const { supabase } = await createSupabaseClient(bearerKey);
+        const { supabase } = await createSupabaseClient(bearerKey, signal);
         return handleSelect(supabase, input);
       }
 
@@ -697,8 +752,9 @@ async function performCrud(
           input.id,
           input.version,
           bearerKey,
+          signal,
         );
-        return handleInsert(bearerKey, input, preparedWrite);
+        return handleInsert(bearerKey, input, preparedWrite, signal);
       }
 
       case 'update': {
@@ -711,12 +767,13 @@ async function performCrud(
           input.id,
           input.version,
           bearerKey,
+          signal,
         );
-        return handleUpdate(bearerKey, input, preparedWrite);
+        return handleUpdate(bearerKey, input, preparedWrite, signal);
       }
 
       case 'delete': {
-        return handleDelete(bearerKey, input);
+        return handleDelete(bearerKey, input, signal);
       }
 
       default: {
@@ -742,9 +799,9 @@ export function regCrudTool(
     'Database_CRUD_Tool',
     'Perform select/insert/update/delete against allowed Supabase tables (insert needs jsonOrdered, update/delete need id and version). lifecyclemodels insert/update automatically validate the payload, derive platform json_tg, compute rule_verification, write the row, and return validationIssueCount/validationIssues; lifecyclemodels select returns id/version/json_ordered only.',
     toolParamsSchema,
-    async (rawInput) => {
+    async (rawInput, extra) => {
       const input = refinedInputSchema.parse(rawInput) as CrudOperationInput;
-      const result = await performCrud(input, bearerKey, dependencies);
+      const result = await performCrud(input, bearerKey, dependencies, extra.signal);
       return {
         content: [
           {

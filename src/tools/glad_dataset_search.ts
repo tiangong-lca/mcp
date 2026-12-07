@@ -1,6 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { glad_api_base_url, glad_api_key } from '../_shared/config.js';
+import { createRequestSignal, readBoundedText } from '../_shared/remote_fetch.js';
+
+const GLAD_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
+const RESERVED_GLAD_EXTRA_FILTER = /^pagesize(?:\[\])?$/iu;
 
 const sectorSchema = z.enum([
   'Agriculture',
@@ -228,6 +232,11 @@ function appendSearchParams(url: URL, input: GladSearchInput): void {
 
   if (input.extraFilters) {
     for (const [key, value] of Object.entries(input.extraFilters)) {
+      if (RESERVED_GLAD_EXTRA_FILTER.test(key.trim())) {
+        throw new Error(
+          'extraFilters cannot override pageSize; use the pageSize parameter (max 100).',
+        );
+      }
       appendParam(url.searchParams, key, value);
     }
   }
@@ -263,7 +272,8 @@ function buildGladErrorMessage(status: number, statusText: string, body: string)
   return `GLAD API request failed (HTTP ${status} ${statusText})${preview ? `: ${preview}` : ''}`;
 }
 
-async function requestGladJson<T>(url: URL): Promise<T> {
+async function requestGladJson<T>(url: URL, signal?: AbortSignal): Promise<T> {
+  const requestSignal = createRequestSignal(signal);
   const response = await fetch(url, {
     method: 'GET',
     headers: {
@@ -271,8 +281,19 @@ async function requestGladJson<T>(url: URL): Promise<T> {
       'User-Agent': 'TianGong-LCA-MCP/1.0',
       'api-key': assertGladApiKey(),
     },
+    redirect: 'error',
+    signal: requestSignal,
   });
-  const text = await response.text();
+  if (response.redirected || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`GLAD API redirect rejected (HTTP ${response.status}).`);
+  }
+  const text = await readBoundedText(
+    response,
+    GLAD_RESPONSE_MAX_BYTES,
+    requestSignal,
+    'GLAD API response exceeded the byte limit.',
+  );
 
   if (!response.ok) {
     throw new Error(buildGladErrorMessage(response.status, response.statusText, text));
@@ -287,10 +308,13 @@ async function requestGladJson<T>(url: URL): Promise<T> {
   }
 }
 
-async function searchGladDatasets(input: GladSearchInput): Promise<GladSearchOutput> {
+async function searchGladDatasets(
+  input: GladSearchInput,
+  signal?: AbortSignal,
+): Promise<GladSearchOutput> {
   const url = createGladUrl('/search');
   appendSearchParams(url, input);
-  const result = await requestGladJson<GladSearchApiResult>(url);
+  const result = await requestGladJson<GladSearchApiResult>(url, signal);
 
   return {
     request: {
@@ -304,11 +328,14 @@ async function searchGladDatasets(input: GladSearchInput): Promise<GladSearchOut
   };
 }
 
-async function getGladDataset(input: GladGetDatasetInput): Promise<GladGetDatasetOutput> {
+async function getGladDataset(
+  input: GladGetDatasetInput,
+  signal?: AbortSignal,
+): Promise<GladGetDatasetOutput> {
   const url = createGladUrl(
     `/search/index/${encodeURIComponent(input.refId)}/${encodeURIComponent(input.dataProvider)}`,
   );
-  const dataSet = await requestGladJson<Record<string, unknown>>(url);
+  const dataSet = await requestGladJson<Record<string, unknown>>(url, signal);
 
   return {
     request: {
@@ -362,10 +389,10 @@ export function regGladDatasetTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (rawInput) => {
+    async (rawInput, extra) => {
       try {
         const input = gladSearchInputSchema.parse(rawInput);
-        const output = await searchGladDatasets(input);
+        const output = await searchGladDatasets(input, extra.signal);
         return toSuccessResult(output);
       } catch (error) {
         return toErrorResult(error);
@@ -388,10 +415,10 @@ export function regGladDatasetTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async (rawInput) => {
+    async (rawInput, extra) => {
       try {
         const input = gladGetDatasetInputSchema.parse(rawInput);
-        const output = await getGladDataset(input);
+        const output = await getGladDataset(input, extra.signal);
         return toSuccessResult(output);
       } catch (error) {
         return toErrorResult(error);

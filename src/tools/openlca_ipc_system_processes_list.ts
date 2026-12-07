@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as o from 'olca-ipc';
 import { z } from 'zod';
+import { validateOpenLcaServerUrl } from '../_shared/openlca.js';
 
 const input_schema = {
   serverUrl: z.string().default('http://localhost:8080').describe('OpenLCA IPC server URL'),
@@ -11,15 +12,14 @@ async function listSystemProcesses({
 }: {
   serverUrl?: string;
 }): Promise<string> {
-  const client = o.IpcClient.on(serverUrl);
+  const client = o.IpcClient.on(validateOpenLcaServerUrl(serverUrl));
 
-  const processes = await client.getDescriptors(o.RefType.Process);
-  const systemProcesses = processes.filter((proc) => proc.processType === o.ProcessType.LCI_RESULT);
+  const productSystems = await client.getDescriptors(o.RefType.ProductSystem);
 
-  if (systemProcesses.length === 0) {
-    throw new Error('No system processes found');
+  if (productSystems.length === 0) {
+    throw new Error('No product systems found');
   }
-  const resultsObj = systemProcesses.map((sys) => {
+  const resultsObj = productSystems.map((sys) => {
     // Create full object
     const result: Record<string, any> = {
       id: sys.id,

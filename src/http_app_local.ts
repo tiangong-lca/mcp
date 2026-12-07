@@ -7,6 +7,7 @@ import {
   installCors,
   installHealthRoute,
   installMcpMethodGuards,
+  isLoopbackOrigin,
 } from './_shared/http_transport.js';
 
 export type LocalHttpAppOptions = {
@@ -18,7 +19,7 @@ export function createLocalHttpApp(options: LocalHttpAppOptions = {}): Express {
   const app = express();
 
   app.use(express.json());
-  installCors(app);
+  installCors(app, isLoopbackOrigin);
   app.post('/mcp', async (req, res) => {
     await handleStatelessMcpRequest(req, res, serverFactory);
   });

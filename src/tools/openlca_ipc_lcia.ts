@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as o from 'olca-ipc';
 import { z } from 'zod';
+import { validateOpenLcaServerUrl } from '../_shared/openlca.js';
 
 const input_schema = {
   productSystem: z.string().min(1).describe('OpenLCA product system ID'),
@@ -25,41 +26,51 @@ async function calculateLcaImpacts({
     throw new Error('No impactMethod provided');
   }
 
-  const client = o.IpcClient.on(serverUrl);
+  const client = o.IpcClient.on(validateOpenLcaServerUrl(serverUrl));
 
-  const selectedProductSystem = await client.get(o.RefType.ProductSystem, productSystem);
-  if (!selectedProductSystem) throw new Error('Product system not found');
+  const selectedTarget =
+    (await client.get(o.RefType.ProductSystem, productSystem)) ??
+    (await client.get(o.RefType.Process, productSystem));
+  if (!selectedTarget) throw new Error('Product system not found');
 
   // Get impact method
   const selectedMethod = await client.get(o.RefType.ImpactMethod, impactMethod);
   if (!selectedMethod) throw new Error('Impact method not found');
 
   // Calculate the system
-  console.log('Calculating LCA impacts...');
   const setup = o.CalculationSetup.of({
-    target: selectedProductSystem as o.Ref,
-    impactMethod: selectedMethod as o.Ref,
+    target: selectedTarget.toRef(),
+    impactMethod: selectedMethod.toRef(),
   });
 
   const result = await client.calculate(setup);
-  const state = await result.untilReady();
+  let failed = false;
+  try {
+    const state = await result.untilReady();
 
-  if (state.error) {
-    throw new Error(`Calculation failed: ${state.error}`);
+    if (state.error) {
+      throw new Error(`Calculation failed: ${state.error}`);
+    }
+
+    // Query the result
+    const impacts = await result.getTotalImpacts();
+    const resultsObj = impacts.map((impact) => ({
+      name: impact.impactCategory?.name,
+      value: impact.amount,
+      unit: impact.impactCategory?.refUnit,
+    }));
+
+    return JSON.stringify(resultsObj);
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    if (failed) {
+      await result.dispose().catch(() => undefined);
+    } else {
+      await result.dispose();
+    }
   }
-
-  // Query the result
-  const impacts = await result.getTotalImpacts();
-  const resultsObj = impacts.map((impact) => ({
-    name: impact.impactCategory?.name,
-    value: impact.amount,
-    unit: impact.impactCategory?.refUnit,
-  }));
-
-  // Dispose the result
-  await result.dispose();
-
-  return JSON.stringify(resultsObj);
 }
 
 export function regOpenLcaLciaTool(server: McpServer) {

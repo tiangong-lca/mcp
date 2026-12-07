@@ -1,8 +1,8 @@
 version: 1
 layout: repo
 lastReviewedAt: '2026-12-07'
-lastReviewedCommit: '583e2b57efdef4a64a1586cd3775df9ac7d7d45e'
-lastReviewedNote: 'MCP #128: reviewed package.json homepage/keywords metadata and README public site links; ownership, routing, and governance rules remain unchanged.'
+lastReviewedCommit: '4d287aeb8b6fba41cf8e0ad7e9badd1fac8f6dd3'
+lastReviewedNote: 'MCP #138: reviewed Tier-1 P0 runtime and tool hardening; src/_shared/openlca.ts and src/_shared/remote_fetch.ts are covered by existing src/_shared/** ownership and transport-and-auth governance rules.'
 
 catalog:
   repos:
