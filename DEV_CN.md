@@ -21,9 +21,9 @@ checkPaths:
   - src/**
   - test/**
   - scripts/**
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 861531a4fefa9985d140452dcff3016659f8426a
-lastReviewedNote: 'MCP #140：复核 Phase-2 清理（移除无引用的 gRPC/proto/clean_object/mergeJsonTg 代码、合并 hybrid-search 与 Supabase 客户端公共辅助、补齐 GLAD 路径穿越拦截与错误脱敏）及离线行为回归测试；维护开发与部署步骤保持不变。'
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 5abd7156ada0c13d2454acfda13678f883249ecc
+lastReviewedNote: 'MCP #142 已复核 Supabase JS 固定版本与离线 CRUD 传输契约，安装、身份验证和发布边界不变。'
 related:
   - AGENTS.md
   - .docpact/config.yaml
