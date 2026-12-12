@@ -38,9 +38,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 861531a4fefa9985d140452dcff3016659f8426a
-lastReviewedNote: 'MCP #140: added offline behavioral regression coverage for 2-process LifecycleModel jsonTg derivation, authenticated HTTP disallowed Origin 403 and OPTIONS preflight headers, GLAD query params/error redaction/path-traversal rejection, hybrid-search STDIO Authorization omission and log redaction, and OpenLCA zero-stdout plus error disposal.'
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 5abd7156ada0c13d2454acfda13678f883249ecc
+lastReviewedNote: 'MCP #142 reviewed Supabase JS 2.120.0 with the exact manifest-bound REST identity. The actor-command checks, publication contract and SDK pin stay unchanged.'
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml
