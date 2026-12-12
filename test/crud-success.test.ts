@@ -2,6 +2,7 @@ import './helpers/backend-env.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import manifest from '../package.json' with { type: 'json' };
 import { supabase_base_url, supabase_publishable_key } from '../src/_shared/config.js';
 import { regCrudTool } from '../src/tools/db_crud.js';
 import { connectInMemory } from './helpers/mcp-client.js';
@@ -170,7 +171,13 @@ describe('Database_CRUD_Tool offline success contract', () => {
           '/functions/v1/delete_lifecycle_model_bundle',
         ],
       );
-      assert.match(select.headers.get('x-client-info') ?? '', /^supabase-js\/2\.118\.0;/u);
+      const clientVersion = manifest.dependencies['@supabase/supabase-js'];
+      assert.match(clientVersion, /^\d+\.\d+\.\d+$/u);
+      const clientInfo = select.headers.get('x-client-info');
+      assert.ok(
+        clientInfo?.startsWith(`supabase-js/${clientVersion};`),
+        clientInfo ?? 'missing x-client-info',
+      );
       for (const request of [insert, update, remove]) {
         assert.equal(request.headers.get('x-region'), 'us-east-1');
         assert.equal(request.headers.get('content-type'), 'application/json');

@@ -22,9 +22,9 @@ checkPaths:
   - src/**
   - test/**
   - scripts/**
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 861531a4fefa9985d140452dcff3016659f8426a
-lastReviewedNote: 'MCP #140: reviewed Phase-2 cleanup (dead gRPC/proto/clean_object/mergeJsonTg removal, unified hybrid-search and Supabase client helpers, GLAD path-traversal and error redaction) and offline behavioral regression tests; maintainer setup and deployment commands remain unchanged.'
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 5abd7156ada0c13d2454acfda13678f883249ecc
+lastReviewedNote: 'MCP #142 reviewed Supabase JS 2.120.0 with the exact manifest-bound REST identity. The actor-command checks, publication contract and SDK pin stay unchanged.'
 related:
   - AGENTS.md
   - .docpact/config.yaml

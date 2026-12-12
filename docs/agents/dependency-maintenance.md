@@ -13,9 +13,9 @@ whenToUpdate:
 checkPaths:
   - .github/dependabot.yml
   - docs/agents/dependency-maintenance.md
-lastReviewedAt: 2026-10-26
-lastReviewedCommit: 653359ed371fb26c04899608add6b5b9b011c9e6
-lastReviewedNote: 'MCP #84: bounded npm/Actions discovery reuses existing portable checks; image monitoring remains an explicit unqualified prerequisite.'
+lastReviewedAt: 2026-12-12
+lastReviewedCommit: 5abd7156ada0c13d2454acfda13678f883249ecc
+lastReviewedNote: 'MCP #142 reviewed Supabase JS 2.120.0 with the exact manifest-bound REST identity. The actor-command checks, publication contract and SDK pin stay unchanged.'
 related:
   - ../../AGENTS.md
   - repo-validation.md
@@ -44,3 +44,7 @@ Configuration takes effect from `main`. Verify dependency graph/security setting
 Automatic merging is disabled for this rollout. Review and adopt an accepted same-repository proposal through the workspace controller's existing-PR preview and bound continuation, retaining its useful body context and direct Issue ownership. Never create a replacement PR to work around intake. Before Issue association, establish that any independent merge service is disabled or has an effective live Dependabot exclusion, including queued work; native GitHub merge state alone is insufficient. Keep proposals unadopted while that policy is unknown. Exact child integration and releases retain their existing contracts.
 
 References: [Dependabot options](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference), [version update configuration](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-version-updates).
+
+## Supabase client upgrades
+
+Keep the root client version exact. The offline CRUD test checks the emitted REST client identifier against that manifest value, including its delimiter. It also verifies that each actor-command request omits this identifier. A matching version does not replace the method, route, region, credential or payload checks. Use the frozen install before running the test.
