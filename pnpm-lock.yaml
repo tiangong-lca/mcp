@@ -35,8 +35,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@modelcontextprotocol/inspector':
-        specifier: 2.17.0
-        version: 2.17.0(@types/node@24.19.2)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(tsx@4.23.15)
+        specifier: 2.18.0
+        version: 2.18.0(@types/node@24.19.2)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(tsx@4.23.15)
       '@types/express':
         specifier: 5.0.6
         version: 5.0.6
@@ -270,8 +270,8 @@ packages:
       '@modelcontextprotocol/client':
         optional: true
 
-  '@modelcontextprotocol/inspector@2.17.0':
-    resolution: {integrity: sha512-2EjVj03M7w5ntc1ZGZy2ktbnPR43ctoi24+S+LkuUc6yrgK6jLhrMQH76jqqJDUFCbyfhirXxK+9fpO/p/Jx+w==}
+  '@modelcontextprotocol/inspector@2.18.0':
+    resolution: {integrity: sha512-LUjXAQ+lzHUEYakbs8gYwKHbo8DiEO/gkT0yZxtC1LVDPX/3KgprBQpPvyneyZVflYDhAy+dX6/1A/UX3xDB/w==}
     engines: {node: ^22.23.4 || ^24.22.1 || >=26.12.1}
     hasBin: true
 
@@ -1559,10 +1559,6 @@ packages:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
 
-  string-width@8.2.2:
-    resolution: {integrity: sha512-GaPUh5gfdrYzqeVNZvUfT23vYYxXzKYidUcnMtJg/3rxRV63EFZy3k6xfKlmfeJD0176lnUV/Usr3XcwSvFzpg==}
-    engines: {node: '>=20'}
-
   string-width@8.3.0:
     resolution: {integrity: sha512-ZbmZM0JCihQN91dWnxoipT2KOEyHqEyfRXUyjuRhW8b/xnqPDoq4gWEVApTVa9db2wN8mmoikgFBbjh71+cGeQ==}
     engines: {node: '>=20'}
@@ -1855,7 +1851,7 @@ snapshots:
     optionalDependencies:
       '@modelcontextprotocol/client': 2.4.0
 
-  '@modelcontextprotocol/inspector@2.17.0(@types/node@24.19.2)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(tsx@4.23.15)':
+  '@modelcontextprotocol/inspector@2.18.0(@types/node@24.19.2)(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(tsx@4.23.15)':
     dependencies:
       '@hono/node-server': 2.1.9(hono@4.13.21)
       '@modelcontextprotocol/client': 2.4.0
@@ -2982,11 +2978,6 @@ snapshots:
 
   statuses@2.0.2: {}
 
-  string-width@8.2.2:
-    dependencies:
-      get-east-asian-width: 1.6.0
-      strip-ansi: 7.2.0
-
   string-width@8.3.0:
     dependencies:
       get-east-asian-width: 1.6.0
@@ -3093,12 +3084,12 @@ snapshots:
 
   widest-line@6.0.0:
     dependencies:
-      string-width: 8.2.2
+      string-width: 8.3.0
 
   wrap-ansi@10.0.2:
     dependencies:
       ansi-styles: 6.2.3
-      string-width: 8.2.2
+      string-width: 8.3.0
 
   wrappy@1.0.2: {}
 
