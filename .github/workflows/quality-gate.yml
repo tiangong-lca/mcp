@@ -85,7 +85,26 @@ jobs:
     name: quality-gate (ubuntu-latest / x64 fast PR)
     needs: plan
     if: needs.plan.outputs.mode == 'pr-fast'
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{
+        (
+          github.repository == 'tiangong-lca/mcp' &&
+          github.repository_id == '958965033' &&
+          github.repository_owner_id == '327771381' &&
+          github.actor != 'dependabot[bot]' &&
+          (
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            (
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.user.login != 'dependabot[bot]'
+            )
+          ) &&
+          contains(format(',{0},', vars.CI_LOCAL_PLATFORMS), ',linux-x64,')
+        ) && fromJSON(format('["self-hosted","tg-mcp-linux-x64","tg-run-{0}-{1}"]', github.run_id, github.run_attempt))
+        || 'ubuntu-latest'
+      }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -95,7 +114,7 @@ jobs:
         with:
           runtime: node@24.19.0
           install: false
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -107,18 +126,41 @@ jobs:
     name: quality-gate (${{ matrix.os }} / ${{ matrix.arch }})
     needs: plan
     if: needs.plan.outputs.mode == 'full'
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{
+        (
+          github.repository == 'tiangong-lca/mcp' &&
+          github.repository_id == '958965033' &&
+          github.repository_owner_id == '327771381' &&
+          github.actor != 'dependabot[bot]' &&
+          (
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            (
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.user.login != 'dependabot[bot]'
+            )
+          ) &&
+          contains(format(',{0},', vars.CI_LOCAL_PLATFORMS), format(',{0}-{1},', matrix.platform, matrix.arch))
+        ) && fromJSON(format('["self-hosted","tg-mcp-{0}-{1}","tg-run-{2}-{3}"]', matrix.platform, matrix.arch, github.run_id, github.run_attempt))
+        || matrix.os
+      }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
+            platform: linux
             arch: x64
           - os: windows-latest
+            platform: win32
             arch: x64
           - os: macos-latest
+            platform: darwin
             arch: arm64
           - os: ubuntu-24.04-arm
+            platform: linux
             arch: arm64
 
     steps:
@@ -130,7 +172,7 @@ jobs:
         with:
           runtime: node@24.19.0
           install: false
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
