@@ -33,9 +33,9 @@ checkPaths:
   - scripts/docpact
   - scripts/docpact-gate.sh
   - scripts/install-git-hooks.sh
-lastReviewedAt: 2026-12-12
-lastReviewedCommit: 5abd7156ada0c13d2454acfda13678f883249ecc
-lastReviewedNote: 'MCP #142 reviewed Supabase JS 2.120.0 with the exact manifest-bound REST identity. The actor-command checks, publication contract and SDK pin stay unchanged.'
+lastReviewedAt: '2026-12-29'
+lastReviewedCommit: '24c84fa12c91f03d3d86af485e7056e3d1ab28fa'
+lastReviewedNote: 'Replaced cargo install docpact with verified prebuilt 0.1.9 across workflows and added fail-closed exact-SHA release gate deduplication.'
 related:
   - ../../AGENTS.md
   - ../../.docpact/config.yaml

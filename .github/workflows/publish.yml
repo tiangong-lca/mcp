@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: mcp-release-${{ github.ref }}
@@ -30,6 +31,7 @@ jobs:
       should_release: ${{ steps.release.outputs.should_release }}
       tag_created: ${{ steps.release.outputs.tag_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
+      exact_sha_gate_passed: ${{ steps.exact_gate.outputs.exact_sha_gate_passed }}
 
     steps:
       - name: Check out repository
@@ -51,6 +53,21 @@ jobs:
           REQUESTED_TAG_NAME: ${{ github.event.inputs.tag_name || '' }}
         run: bash scripts/ci/release-context.sh
 
+      - name: Verify exact-SHA four-platform quality gate for deduplication
+        id: exact_gate
+        if: steps.release.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node ./scripts/ci/check-exact-sha-gate.cjs \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow quality-gate.yml \
+            --sha "${{ steps.release.outputs.release_head }}" \
+            --require-job "quality-gate (ubuntu-latest / x64)" \
+            --require-job "quality-gate (windows-latest / x64)" \
+            --require-job "quality-gate (macos-latest / arm64)" \
+            --require-job "quality-gate (ubuntu-24.04-arm / arm64)"
+
   release-gate:
     name: Release Gate
     needs: release-context
@@ -67,23 +84,36 @@ jobs:
       - name: Fetch main
         run: git fetch --force origin +refs/heads/main:refs/remotes/origin/main
 
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Restore cached docpact binary
-        id: docpact-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/docpact
-          key: docpact-bin-${{ runner.os }}-${{ runner.arch }}-0.1.9
-
-      - name: Install docpact
+      - name: Install verified prebuilt Docpact 0.1.9
+        shell: bash
         run: |
-          if [ -x "$HOME/.cargo/bin/docpact" ] && [ "$("$HOME/.cargo/bin/docpact" --version)" = "docpact 0.1.9" ]; then
-            echo "Using cached docpact 0.1.9"
-          else
-            cargo install docpact --version 0.1.9 --locked --force
+          set -euo pipefail
+          if [ -x /opt/tools/bin/docpact ] && [ "$(/opt/tools/bin/docpact --version)" = "docpact 0.1.9" ]; then
+            mkdir -p "$HOME/.cargo/bin"
+            ln -sf /opt/tools/bin/docpact "$HOME/.cargo/bin/docpact"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            /opt/tools/bin/docpact --version
+            exit 0
           fi
+          if [ -x "$HOME/.cargo/bin/docpact" ] && [ "$("$HOME/.cargo/bin/docpact" --version)" = "docpact 0.1.9" ]; then
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            "$HOME/.cargo/bin/docpact" --version
+            exit 0
+          fi
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) asset="docpact-0.1.9-linux-x64.tar.gz"; sha="7ec345b88ab6aa7b2954c664770a602ba4697c3ab6b2b9483eb4496f7f7f7465" ;;
+            Linux-aarch64|Linux-arm64) asset="docpact-0.1.9-linux-arm64.tar.gz"; sha="90bbdd63b49ba1860284b8447a22e98629180dbb628afb561061bf0fd121efe5" ;;
+            *) echo "Unsupported platform: $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 3 "https://github.com/tiangong-lca/release-workflows/releases/download/docpact-v0.1.9/${asset}" -o "$tmp/$asset"
+          echo "${sha}  ${tmp}/${asset}" | sha256sum -c -
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$tmp/$asset" -C "$HOME/.cargo/bin" docpact
+          chmod +x "$HOME/.cargo/bin/docpact"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/docpact" --version
 
       - name: Run docpact release gate
         run: |
@@ -93,6 +123,7 @@ jobs:
           scripts/docpact-gate.sh --base "$release_base" --head "$release_head"
 
       - name: Set up pnpm and Node.js
+        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@24.19.0
@@ -100,9 +131,11 @@ jobs:
           cache: true
 
       - name: Install dependencies
+        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Run full pre-publish gate
+        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
         run: pnpm run prepush:gate
 
   npm-publish:
