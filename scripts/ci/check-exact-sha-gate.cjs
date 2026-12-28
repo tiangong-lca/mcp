@@ -42,7 +42,10 @@ function evaluateExactShaGate({ runs, expectedSha, requiredJobs, fetchJobs }) {
 }
 
 function queryGhJson(endpoint) {
-  const out = execFileSync('gh', ['api', endpoint], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = execFileSync('gh', ['api', endpoint], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   return JSON.parse(out);
 }
 
@@ -62,7 +65,9 @@ function main(argv) {
     if (!repo || !workflow || !SHA40.test(sha)) {
       result = { verified: false, runId: '', reason: 'invalid-arguments' };
     } else {
-      const data = queryGhJson(`/repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&status=completed&per_page=10`);
+      const data = queryGhJson(
+        `/repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&status=completed&per_page=10`,
+      );
       result = evaluateExactShaGate({
         runs: data.workflow_runs || [],
         expectedSha: sha,
@@ -74,7 +79,11 @@ function main(argv) {
       });
     }
   } catch (err) {
-    result = { verified: false, runId: '', reason: `api-error:${err && err.message ? err.message.slice(0, 80) : 'unknown'}` };
+    result = {
+      verified: false,
+      runId: '',
+      reason: `api-error:${err && err.message ? err.message.slice(0, 80) : 'unknown'}`,
+    };
   }
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(
