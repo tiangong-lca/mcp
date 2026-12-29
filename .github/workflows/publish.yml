@@ -14,8 +14,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 concurrency:
   group: mcp-release-${{ github.ref }}
@@ -25,13 +24,17 @@ jobs:
   release-context:
     name: Release Context
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       release_base: ${{ steps.release.outputs.release_base }}
       release_head: ${{ steps.release.outputs.release_head }}
       should_release: ${{ steps.release.outputs.should_release }}
-      tag_created: ${{ steps.release.outputs.tag_created }}
+      needs_tag: ${{ steps.release.outputs.needs_tag }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       exact_sha_gate_passed: ${{ steps.exact_gate.outputs.exact_sha_gate_passed }}
+      exact_sha_gate_status: ${{ steps.exact_gate.outputs.exact_sha_gate_status }}
 
     steps:
       - name: Check out repository
@@ -51,6 +54,13 @@ jobs:
         env:
           PUSH_BEFORE_SHA: ${{ github.event.before || '' }}
           REQUESTED_TAG_NAME: ${{ github.event.inputs.tag_name || '' }}
+          EXPECTED_REPOSITORY: tiangong-lca/mcp
+          EXPECTED_REPOSITORY_ID: '958965033'
+          EXPECTED_REPOSITORY_OWNER_ID: '327771381'
+          EVENT_REPOSITORY_ID: ${{ github.repository_id }}
+          EVENT_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+          EVENT_COMMIT_SHA: ${{ github.sha }}
+          EVENT_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: bash scripts/ci/release-context.sh
 
       - name: Verify exact-SHA four-platform quality gate for deduplication
@@ -63,8 +73,13 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --workflow quality-gate.yml \
             --sha "${{ steps.release.outputs.release_head }}" \
+            --event push \
+            --branch main \
             --wait-seconds 480 \
             --poll-interval 15 \
+            --fail-on-failed-gate \
+            --fail-on-api-error \
+            --fail-on-timeout \
             --require-job "quality-gate (ubuntu-latest / x64)" \
             --require-job "quality-gate (windows-latest / x64)" \
             --require-job "quality-gate (macos-latest / arm64)" \
@@ -75,6 +90,8 @@ jobs:
     needs: release-context
     if: needs.release-context.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -140,12 +157,48 @@ jobs:
         if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
         run: pnpm run prepush:gate
 
+  tag-release:
+    name: Create Release Tag
+    needs:
+      - release-context
+      - release-gate
+    if: >-
+      needs.release-context.outputs.should_release == 'true' &&
+      needs.release-context.outputs.needs_tag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-context.outputs.release_head }}
+          fetch-depth: 0
+
+      - name: Create and push release tag after gates pass
+        env:
+          EXPECTED_REPOSITORY: tiangong-lca/mcp
+          EXPECTED_REPOSITORY_ID: '958965033'
+          EXPECTED_REPOSITORY_OWNER_ID: '327771381'
+          EVENT_REPOSITORY_ID: ${{ github.repository_id }}
+          EVENT_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+          TAG_NAME: ${{ needs.release-context.outputs.tag_name }}
+          RELEASE_HEAD: ${{ needs.release-context.outputs.release_head }}
+        run: bash scripts/ci/create-release-tag.sh
+
   npm-publish:
     name: Publish npm package
     needs:
       - release-context
       - release-gate
-    if: needs.release-context.outputs.should_release == 'true'
+      - tag-release
+    if: >-
+      always() &&
+      needs.release-context.result == 'success' &&
+      needs.release-context.outputs.should_release == 'true' &&
+      needs.release-gate.result == 'success' &&
+      (needs.tag-release.result == 'success' || needs.tag-release.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read

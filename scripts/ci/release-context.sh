@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Release-context decision shared by .github/workflows/publish.yml ("Resolve release target").
-# Inputs come from the workflow environment; outputs go to GITHUB_OUTPUT. Kept as a
-# standalone script so test/release-context.test.mjs executes the exact guard logic.
+# Read-only release-context decision shared by .github/workflows/publish.yml ("Resolve release target").
+# Never mutates git refs or pushes tags; post-gate tag creation runs separately in create-release-tag.sh
+# with least-privilege contents:write only after all quality and docpact gates pass.
 set -euo pipefail
 
-# The workflow always provides GITHUB_STEP_SUMMARY; default it so the script can also
-# run in local fixtures without changing CI behavior.
 : "${GITHUB_STEP_SUMMARY:=/dev/null}"
 
 git fetch --force origin +refs/heads/main:refs/remotes/origin/main
 git fetch --force origin '+refs/tags/*:refs/tags/*'
 
-if [ "${GITHUB_REPOSITORY}" != "tiangong-lca/mcp" ]; then
+EXPECTED_REPOSITORY="${EXPECTED_REPOSITORY:-tiangong-lca/mcp}"
+EXPECTED_REPOSITORY_ID="${EXPECTED_REPOSITORY_ID:-958965033}"
+EXPECTED_REPOSITORY_OWNER_ID="${EXPECTED_REPOSITORY_OWNER_ID:-327771381}"
+
+if [ "${GITHUB_REPOSITORY}" != "${EXPECTED_REPOSITORY}" ] ||
+  { [ -n "${EVENT_REPOSITORY_ID:-}" ] && [ "${EVENT_REPOSITORY_ID}" != "${EXPECTED_REPOSITORY_ID}" ]; } ||
+  { [ -n "${EVENT_REPOSITORY_OWNER_ID:-}" ] && [ "${EVENT_REPOSITORY_OWNER_ID}" != "${EXPECTED_REPOSITORY_OWNER_ID}" ]; }; then
   echo "should_release=false" >> "$GITHUB_OUTPUT"
+  echo "needs_tag=false" >> "$GITHUB_OUTPUT"
   echo "tag_created=false" >> "$GITHUB_OUTPUT"
-  echo "::notice::Skipping release outside canonical repository: ${GITHUB_REPOSITORY}."
+  echo "::notice::Skipping release outside canonical repository binding: ${GITHUB_REPOSITORY}."
   exit 0
 fi
 
@@ -22,12 +27,18 @@ read_package_version() {
   git show "${1}:package.json" | node -e "const fs = require('fs'); const pkg = JSON.parse(fs.readFileSync(0, 'utf8')); console.log(pkg.version);"
 }
 
+needs_tag=false
 tag_created=false
 
 if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
   tag_name="${REQUESTED_TAG_NAME}"
   if [ -z "${tag_name}" ] || [[ "${tag_name}" != v* ]]; then
     echo "::error::workflow_dispatch tag_name must be an existing v* tag."
+    exit 1
+  fi
+
+  if [ "${GITHUB_REF}" != "refs/tags/${tag_name}" ]; then
+    echo "::error::workflow_dispatch must run at the release tag ref refs/tags/${tag_name} (dispatched at ${GITHUB_REF})."
     exit 1
   fi
 
@@ -43,6 +54,12 @@ if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
     exit 1
   fi
 
+  if { [ -n "${EVENT_COMMIT_SHA:-}" ] && [ "${EVENT_COMMIT_SHA}" != "${release_head}" ]; } ||
+    { [ -n "${EVENT_WORKFLOW_SHA:-}" ] && [ "${EVENT_WORKFLOW_SHA}" != "${release_head}" ]; }; then
+    echo "::error::release SHA binding failed: event=${EVENT_COMMIT_SHA:-unset} workflow=${EVENT_WORKFLOW_SHA:-unset} release_head=${release_head}."
+    exit 1
+  fi
+
   echo "::notice::Releasing existing ${tag_name} at ${release_head} with the current workflow definition."
 elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
   tag_name="${GITHUB_REF_NAME}"
@@ -51,6 +68,12 @@ elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
   expected_tag="v${package_version}"
   if [ "${tag_name}" != "${expected_tag}" ]; then
     echo "::error::Release tag ${tag_name} does not match package.json version ${package_version} at ${release_head}."
+    exit 1
+  fi
+
+  if { [ -n "${EVENT_COMMIT_SHA:-}" ] && [ "${EVENT_COMMIT_SHA}" != "${release_head}" ]; } ||
+    { [ -n "${EVENT_WORKFLOW_SHA:-}" ] && [ "${EVENT_WORKFLOW_SHA}" != "${release_head}" ]; }; then
+    echo "::error::release SHA binding failed: event=${EVENT_COMMIT_SHA:-unset} workflow=${EVENT_WORKFLOW_SHA:-unset} release_head=${release_head}."
     exit 1
   fi
 else
@@ -75,6 +98,7 @@ else
     if [ "${existing_tag_commit}" != "${release_head}" ]; then
       if [ "${version_changed}" = "false" ]; then
         echo "should_release=false" >> "$GITHUB_OUTPUT"
+        echo "needs_tag=false" >> "$GITHUB_OUTPUT"
         echo "tag_created=false" >> "$GITHUB_OUTPUT"
         echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
         echo "release_head=${release_head}" >> "$GITHUB_OUTPUT"
@@ -89,6 +113,7 @@ else
   else
     if [ "${version_changed}" != "true" ]; then
       echo "should_release=false" >> "$GITHUB_OUTPUT"
+      echo "needs_tag=false" >> "$GITHUB_OUTPUT"
       echo "tag_created=false" >> "$GITHUB_OUTPUT"
       echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
       echo "release_head=${release_head}" >> "$GITHUB_OUTPUT"
@@ -96,16 +121,15 @@ else
       exit 0
     fi
 
-    git tag "${tag_name}" "${release_head}"
-    git push origin "refs/tags/${tag_name}"
-    tag_created=true
-    echo "::notice::Created ${tag_name} on ${release_head}."
+    needs_tag=true
+    echo "::notice::Deferred ${tag_name} creation on ${release_head} until after quality and release gates pass."
   fi
 fi
 
 if ! git merge-base --is-ancestor "${release_head}" origin/main; then
   echo "should_release=false" >> "$GITHUB_OUTPUT"
-  echo "tag_created=${tag_created}" >> "$GITHUB_OUTPUT"
+  echo "needs_tag=false" >> "$GITHUB_OUTPUT"
+  echo "tag_created=false" >> "$GITHUB_OUTPUT"
   echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
   echo "release_head=${release_head}" >> "$GITHUB_OUTPUT"
   echo "::notice::Release target ${tag_name} points to ${release_head}, which is not on origin/main. Skipping registry publish."
@@ -117,6 +141,7 @@ release_base="$(git rev-parse "${release_head}^")"
 echo "release_base=${release_base}" >> "$GITHUB_OUTPUT"
 echo "release_head=${release_head}" >> "$GITHUB_OUTPUT"
 echo "should_release=true" >> "$GITHUB_OUTPUT"
+echo "needs_tag=${needs_tag}" >> "$GITHUB_OUTPUT"
 echo "tag_created=${tag_created}" >> "$GITHUB_OUTPUT"
 echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
 
@@ -126,5 +151,5 @@ echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
   echo "- head: \`${release_head}\`"
   echo "- base: \`${release_base}\`"
   echo "- package version: \`${package_version}\`"
-  echo "- tag created: \`${tag_created}\`"
+  echo "- needs post-gate tag: \`${needs_tag}\`"
 } >> "$GITHUB_STEP_SUMMARY"

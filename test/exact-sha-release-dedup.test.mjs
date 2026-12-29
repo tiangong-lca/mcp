@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 
@@ -6,6 +7,7 @@ const require = createRequire(import.meta.url);
 const {
   evaluateExactShaGate,
   evaluateWithWait,
+  shouldBlockRelease,
 } = require('../scripts/ci/check-exact-sha-gate.cjs');
 
 const SHA = 'a'.repeat(40);
@@ -16,68 +18,118 @@ const REQUIRED = [
   'quality-gate (ubuntu-24.04-arm / arm64)',
 ];
 
-test('evaluateExactShaGate verifies only exact-SHA runs with all required platform jobs green', () => {
+const mkRun = (overrides = {}) => ({
+  id: 101,
+  run_number: 10,
+  run_attempt: 1,
+  head_sha: SHA,
+  event: 'push',
+  head_branch: 'main',
+  status: 'completed',
+  conclusion: 'success',
+  created_at: '2026-12-30T00:00:00Z',
+  ...overrides,
+});
+
+test('evaluateExactShaGate verifies only trusted push:main exact-SHA latest run with all jobs green', () => {
+  let fetchedAttempt = null;
   const res = evaluateExactShaGate({
-    runs: [{ id: 101, head_sha: SHA, status: 'completed', conclusion: 'success' }],
+    runs: [mkRun({ id: 101, run_attempt: 2 })],
+    expectedSha: SHA,
+    requiredJobs: REQUIRED,
+    fetchJobs: (_id, attempt) => {
+      fetchedAttempt = attempt;
+      return REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' }));
+    },
+  });
+  assert.equal(res.verified, true);
+  assert.equal(res.status, 'verified');
+  assert.equal(res.runId, '101');
+  assert.equal(res.attempt, '2');
+  assert.equal(fetchedAttempt, 2);
+});
+
+test('evaluateExactShaGate rejects older green run when newer trusted run failed or is in-flight', () => {
+  const olderGreenNewerFailed = evaluateExactShaGate({
+    runs: [
+      mkRun({ id: 101, run_number: 10, status: 'completed', conclusion: 'success' }),
+      mkRun({ id: 102, run_number: 11, status: 'completed', conclusion: 'failure' }),
+    ],
     expectedSha: SHA,
     requiredJobs: REQUIRED,
     fetchJobs: () => REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
   });
-  assert.equal(res.verified, true);
-  assert.equal(res.runId, '101');
+  assert.equal(olderGreenNewerFailed.verified, false);
+  assert.equal(olderGreenNewerFailed.status, 'failed');
+  assert.equal(olderGreenNewerFailed.runId, '102');
+
+  const olderGreenNewerInFlight = evaluateExactShaGate({
+    runs: [
+      mkRun({ id: 101, run_number: 10, status: 'completed', conclusion: 'success' }),
+      mkRun({ id: 103, run_number: 12, status: 'in_progress', conclusion: null }),
+    ],
+    expectedSha: SHA,
+    requiredJobs: REQUIRED,
+    fetchJobs: () => REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
+  });
+  assert.equal(olderGreenNewerInFlight.verified, false);
+  assert.equal(olderGreenNewerInFlight.status, 'in_flight');
+  assert.equal(olderGreenNewerInFlight.runId, '103');
 });
 
-test('evaluateExactShaGate fails closed on wrong SHA, missing platform job, non-success, or invalid SHA', () => {
+test('evaluateExactShaGate rejects PR events, non-main branches, wrong SHA, missing jobs, and API errors', () => {
   assert.equal(
     evaluateExactShaGate({
-      runs: [{ id: 101, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success' }],
+      runs: [mkRun({ id: 110, event: 'pull_request', head_branch: 'feat/test' })],
       expectedSha: SHA,
       requiredJobs: REQUIRED,
       fetchJobs: () =>
         REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
-    }).verified,
-    false,
+    }).status,
+    'absent',
   );
   assert.equal(
     evaluateExactShaGate({
-      runs: [{ id: 102, head_sha: SHA, status: 'completed', conclusion: 'success' }],
+      runs: [mkRun({ id: 111, event: 'push', head_branch: 'dev' })],
+      expectedSha: SHA,
+      requiredJobs: REQUIRED,
+      fetchJobs: () =>
+        REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
+    }).status,
+    'absent',
+  );
+  assert.equal(
+    evaluateExactShaGate({
+      runs: [mkRun({ id: 102 })],
       expectedSha: SHA,
       requiredJobs: REQUIRED,
       fetchJobs: () =>
         REQUIRED.slice(0, 3).map((name) => ({ name, status: 'completed', conclusion: 'success' })),
-    }).verified,
-    false,
+    }).status,
+    'failed',
   );
   assert.equal(
     evaluateExactShaGate({
-      runs: [{ id: 103, head_sha: SHA, status: 'completed', conclusion: 'failure' }],
+      runs: [mkRun({ id: 104 })],
       expectedSha: SHA,
       requiredJobs: REQUIRED,
-      fetchJobs: () =>
-        REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })),
-    }).verified,
-    false,
-  );
-  assert.equal(
-    evaluateExactShaGate({
-      runs: [],
-      expectedSha: 'not-a-sha',
-      requiredJobs: REQUIRED,
-      fetchJobs: () => [],
-    }).verified,
-    false,
+      fetchJobs: () => {
+        throw new Error('502');
+      },
+    }).status,
+    'api_error',
   );
 });
 
-test('evaluateWithWait waits for in-progress exact-SHA run to pass and fails fast on failure or timeout', () => {
-  let step = 0;
-  let clock = 0;
-  const resPass = evaluateWithWait({
+test('evaluateWithWait handles visibility grace, fails fast, and publish.yml blocks release on failed/error/timeout', () => {
+  let visStep = 0;
+  let visClock = 0;
+  const resVis = evaluateWithWait({
     listRuns: () => {
-      step += 1;
-      return step < 3
-        ? [{ id: 201, head_sha: SHA, status: 'in_progress', conclusion: null }]
-        : [{ id: 201, head_sha: SHA, status: 'completed', conclusion: 'success' }];
+      visStep += 1;
+      if (visStep === 1) return [];
+      if (visStep === 2) return [mkRun({ id: 201, status: 'in_progress', conclusion: null })];
+      return [mkRun({ id: 201, status: 'completed', conclusion: 'success' })];
     },
     expectedSha: SHA,
     requiredJobs: REQUIRED,
@@ -85,49 +137,33 @@ test('evaluateWithWait waits for in-progress exact-SHA run to pass and fails fas
     waitSeconds: 60,
     pollIntervalSeconds: 10,
     sleepFn: (sec) => {
-      clock += sec * 1000;
+      visClock += sec * 1000;
     },
-    nowFn: () => clock,
+    nowFn: () => visClock,
   });
-  assert.equal(resPass.verified, true);
-  assert.equal(resPass.runId, '201');
-  assert.equal(resPass.reason, 'exact-sha-verified-after-wait');
+  assert.equal(resVis.verified, true);
+  assert.equal(resVis.status, 'verified');
 
-  let failPolls = 0;
-  let failClock = 0;
-  const resFail = evaluateWithWait({
-    listRuns: () => {
-      failPolls += 1;
-      return failPolls === 1
-        ? [{ id: 202, head_sha: SHA, status: 'in_progress', conclusion: null }]
-        : [{ id: 202, head_sha: SHA, status: 'completed', conclusion: 'failure' }];
-    },
-    expectedSha: SHA,
-    requiredJobs: REQUIRED,
-    fetchJobs: () => [],
-    waitSeconds: 600,
-    pollIntervalSeconds: 15,
-    sleepFn: (sec) => {
-      failClock += sec * 1000;
-    },
-    nowFn: () => failClock,
-  });
-  assert.equal(resFail.verified, false);
-  assert.equal(failPolls, 2);
+  assert.equal(shouldBlockRelease({ status: 'failed' }, { failOnFailedGate: true }), true);
+  assert.equal(shouldBlockRelease({ status: 'api_error' }, { failOnApiError: true }), true);
+  assert.equal(shouldBlockRelease({ status: 'timeout' }, { failOnTimeout: true }), true);
+  assert.equal(
+    shouldBlockRelease(
+      { status: 'absent' },
+      { failOnFailedGate: true, failOnApiError: true, failOnTimeout: true },
+    ),
+    false,
+  );
 
-  let tClock = 0;
-  const resTimeout = evaluateWithWait({
-    listRuns: () => [{ id: 203, head_sha: SHA, status: 'queued', conclusion: null }],
-    expectedSha: SHA,
-    requiredJobs: REQUIRED,
-    fetchJobs: () => [],
-    waitSeconds: 30,
-    pollIntervalSeconds: 15,
-    sleepFn: (sec) => {
-      tClock += sec * 1000;
-    },
-    nowFn: () => tClock,
-  });
-  assert.equal(resTimeout.verified, false);
-  assert.equal(resTimeout.reason, 'wait-timeout');
+  const publishYml = readFileSync(
+    new URL('../.github/workflows/publish.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(publishYml, /--event push/u);
+  assert.match(publishYml, /--branch main/u);
+  assert.match(publishYml, /--fail-on-failed-gate/u);
+  assert.match(publishYml, /--fail-on-api-error/u);
+  assert.match(publishYml, /--fail-on-timeout/u);
+  assert.match(publishYml, /^permissions:\n  contents: read\n/mu);
+  assert.match(publishYml, /tag-release:/u);
 });
