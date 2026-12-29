@@ -228,8 +228,8 @@ jobs:
         env:
           EXACT_SHA_GATE_PASSED: ${{ needs.release-context.outputs.exact_sha_gate_passed }}
         run: |
-          if [ "$EXACT_SHA_GATE_PASSED" = "true" ]; then
-            pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks --ignore-scripts
-          else
-            pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks
+          if [ "$EXACT_SHA_GATE_PASSED" != "true" ]; then
+            echo "::error::Refusing npm publication without verified four-platform exact-SHA quality gate." >&2
+            exit 1
           fi
+          pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks --ignore-scripts
