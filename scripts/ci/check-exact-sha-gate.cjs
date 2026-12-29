@@ -228,17 +228,27 @@ function evaluateWithWait({
 
 function shouldBlockRelease(
   result,
-  { failOnFailedGate = false, failOnApiError = false, failOnTimeout = false } = {},
+  {
+    failOnFailedGate = false,
+    failOnApiError = false,
+    failOnTimeout = false,
+    failOnAbsent = false,
+  } = {},
 ) {
   return Boolean(
+    result.status === 'invalid' ||
     (failOnFailedGate && result.status === 'failed') ||
     (failOnApiError && result.status === 'api_error') ||
-    (failOnTimeout && result.status === 'timeout'),
+    (failOnTimeout && result.status === 'timeout') ||
+    (failOnAbsent && result.status === 'absent'),
   );
 }
 
 function queryGhPaginated(endpoint, field, timeoutMs = DEFAULT_API_TIMEOUT_MS) {
-  const effectiveTimeout = Math.max(5_000, Math.min(DEFAULT_API_TIMEOUT_MS, timeoutMs));
+  if (timeoutMs <= 0) {
+    throw new Error('api-budget-exhausted');
+  }
+  const effectiveTimeout = Math.max(1_000, Math.min(DEFAULT_API_TIMEOUT_MS, timeoutMs));
   const out = execFileSync('gh', ['api', '--paginate', '--slurp', endpoint], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -268,6 +278,7 @@ function main(argv) {
   let failOnFailedGate = false;
   let failOnApiError = false;
   let failOnTimeout = false;
+  let failOnAbsent = false;
   const requiredJobs = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -282,10 +293,11 @@ function main(argv) {
     else if (argv[i] === '--fail-on-failed-gate') failOnFailedGate = true;
     else if (argv[i] === '--fail-on-api-error') failOnApiError = true;
     else if (argv[i] === '--fail-on-timeout') failOnTimeout = true;
+    else if (argv[i] === '--fail-on-absent') failOnAbsent = true;
   }
 
-  const deadlineMs = Date.now() + Math.max(DEFAULT_API_TIMEOUT_MS, (waitSeconds + 30) * 1000);
-  const remainingTimeoutMs = () => Math.max(5_000, deadlineMs - Date.now());
+  const deadlineMs = Date.now() + Math.max(DEFAULT_API_TIMEOUT_MS, waitSeconds * 1000);
+  const remainingTimeoutMs = () => deadlineMs - Date.now();
 
   let result;
   try {
@@ -344,7 +356,9 @@ function main(argv) {
   }
   process.stdout.write(`${JSON.stringify(result)}\n`);
 
-  if (shouldBlockRelease(result, { failOnFailedGate, failOnApiError, failOnTimeout })) {
+  if (
+    shouldBlockRelease(result, { failOnFailedGate, failOnApiError, failOnTimeout, failOnAbsent })
+  ) {
     process.stderr.write(
       `::error::Exact-SHA quality gate check blocked release (status=${result.status}, run_id=${result.runId || 'none'}, reason=${result.reason}).\n`,
     );
