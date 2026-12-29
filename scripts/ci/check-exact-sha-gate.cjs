@@ -356,7 +356,9 @@ function main(argv) {
   }
   process.stdout.write(`${JSON.stringify(result)}\n`);
 
-  if (shouldBlockRelease(result, { failOnFailedGate, failOnApiError, failOnTimeout, failOnAbsent })) {
+  if (
+    shouldBlockRelease(result, { failOnFailedGate, failOnApiError, failOnTimeout, failOnAbsent })
+  ) {
     process.stderr.write(
       `::error::Exact-SHA quality gate check blocked release (status=${result.status}, run_id=${result.runId || 'none'}, reason=${result.reason}).\n`,
     );
