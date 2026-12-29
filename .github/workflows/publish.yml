@@ -80,6 +80,7 @@ jobs:
             --fail-on-failed-gate \
             --fail-on-api-error \
             --fail-on-timeout \
+            --fail-on-absent \
             --require-job "quality-gate (ubuntu-latest / x64)" \
             --require-job "quality-gate (windows-latest / x64)" \
             --require-job "quality-gate (macos-latest / arm64)" \
@@ -141,21 +142,12 @@ jobs:
           release_base="${{ needs.release-context.outputs.release_base }}"
           scripts/docpact-gate.sh --base "$release_base" --head "$release_head"
 
-      - name: Set up pnpm and Node.js
-        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          runtime: node@24.19.0
-          install: false
-          cache: true
-
-      - name: Install dependencies
-        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
-        run: pnpm install --frozen-lockfile
-
-      - name: Run full pre-publish gate
-        if: needs.release-context.outputs.exact_sha_gate_passed != 'true'
-        run: pnpm run prepush:gate
+      - name: Assert verified four-platform exact-SHA quality gate
+        run: |
+          if [ "${{ needs.release-context.outputs.exact_sha_gate_passed }}" != "true" ]; then
+            echo "::error::Refusing npm publication without verified four-platform exact-SHA quality gate on push:main." >&2
+            exit 1
+          fi
 
   tag-release:
     name: Create Release Tag

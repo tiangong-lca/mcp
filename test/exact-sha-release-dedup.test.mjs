@@ -147,6 +147,8 @@ test('evaluateWithWait handles visibility grace, fails fast, and publish.yml blo
   assert.equal(shouldBlockRelease({ status: 'failed' }, { failOnFailedGate: true }), true);
   assert.equal(shouldBlockRelease({ status: 'api_error' }, { failOnApiError: true }), true);
   assert.equal(shouldBlockRelease({ status: 'timeout' }, { failOnTimeout: true }), true);
+  assert.equal(shouldBlockRelease({ status: 'invalid' }, {}), true);
+  assert.equal(shouldBlockRelease({ status: 'absent' }, { failOnAbsent: true }), true);
   assert.equal(
     shouldBlockRelease(
       { status: 'absent' },
@@ -164,6 +166,8 @@ test('evaluateWithWait handles visibility grace, fails fast, and publish.yml blo
   assert.match(publishYml, /--fail-on-failed-gate/u);
   assert.match(publishYml, /--fail-on-api-error/u);
   assert.match(publishYml, /--fail-on-timeout/u);
+  assert.match(publishYml, /--fail-on-absent/u);
+  assert.doesNotMatch(publishYml, /pnpm run prepush:gate/u);
   assert.match(publishYml, /^permissions:\n  contents: read\n/mu);
   assert.match(publishYml, /tag-release:/u);
 });
