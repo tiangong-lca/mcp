@@ -63,6 +63,8 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --workflow quality-gate.yml \
             --sha "${{ steps.release.outputs.release_head }}" \
+            --wait-seconds 480 \
+            --poll-interval 15 \
             --require-job "quality-gate (ubuntu-latest / x64)" \
             --require-job "quality-gate (windows-latest / x64)" \
             --require-job "quality-gate (macos-latest / arm64)" \
@@ -178,4 +180,11 @@ jobs:
         run: pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match pack --dry-run
 
       - name: Publish to npm
-        run: pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks
+        env:
+          EXACT_SHA_GATE_PASSED: ${{ needs.release-context.outputs.exact_sha_gate_passed }}
+        run: |
+          if [ "$EXACT_SHA_GATE_PASSED" = "true" ]; then
+            pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks --ignore-scripts
+          else
+            pnpm --filter @tiangong-lca/mcp-server --fail-if-no-match publish --access public --provenance --no-git-checks
+          fi
